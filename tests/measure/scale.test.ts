@@ -1,0 +1,32 @@
+import { describe, it, expect } from 'vitest';
+import { quadSidesPx, cmPerPxWall, bodyScale, estimatedHeightCm } from '../../src/measure/scale';
+import { DEFAULT_SETUP, type Quad } from '../../src/measure/types';
+import { makeMask } from '../helpers/masks';
+
+const quad = (w: number, h: number): Quad => [
+  { x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h },
+];
+
+describe('scale', () => {
+  it('quadSidesPx returns the longer pair as longPx regardless of orientation', () => {
+    expect(quadSidesPx(quad(210, 297))).toEqual({ longPx: 297, shortPx: 210 });
+    expect(quadSidesPx(quad(297, 210))).toEqual({ longPx: 297, shortPx: 210 });
+  });
+
+  it('cmPerPxWall of a 210x297 px quad is 0.1', () => {
+    expect(cmPerPxWall(quad(210, 297))).toBeCloseTo(0.1, 6);
+  });
+
+  it('bodyScale applies the depth correction', () => {
+    expect(bodyScale(0.1, DEFAULT_SETUP)).toBeCloseTo(0.085148, 5);
+  });
+
+  it('estimatedHeightCm uses the silhouette extent', () => {
+    const mask = makeMask(100, 1200, (x, y) => x >= 40 && x < 60 && y >= 100 && y < 1100);
+    expect(estimatedHeightCm(mask, 0.178)).toBeCloseTo(178, 0);
+  });
+
+  it('estimatedHeightCm is null for an empty mask', () => {
+    expect(estimatedHeightCm(makeMask(10, 10, () => false), 0.1)).toBeNull();
+  });
+});
