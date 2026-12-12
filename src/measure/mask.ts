@@ -37,12 +37,15 @@ export function median(values: number[]): number {
 
 /**
  * Row in [y0, y1] with the smallest/largest run width, using a 5-row moving
- * average (rows without a run are skipped) to avoid picking noise.
+ * average (rows without a run are skipped) to avoid picking noise. When the
+ * extreme is tied over consecutive rows (a plateau), returns the plateau's
+ * centre row (lower one for an even count).
  */
 export function extremeRow(mask: Mask, y0: number, y1: number, cx: number, mode: 'min' | 'max'): number {
   const from = Math.max(0, Math.round(Math.min(y0, y1)));
   const to = Math.min(mask.height - 1, Math.round(Math.max(y0, y1)));
   let bestRow = -1;
+  let bestEnd = -1; // last row of the tied run that starts at bestRow
   let bestValue = 0;
   for (let y = from; y <= to; y++) {
     let sum = 0;
@@ -55,11 +58,14 @@ export function extremeRow(mask: Mask, y0: number, y1: number, cx: number, mode:
     const avg = sum / n;
     if (bestRow < 0 || (mode === 'min' ? avg < bestValue : avg > bestValue)) {
       bestRow = y;
+      bestEnd = y;
       bestValue = avg;
+    } else if (avg === bestValue && bestEnd === y - 1) {
+      bestEnd = y;
     }
   }
   if (bestRow < 0) throw new Error('extremeRow: no person pixels in range');
-  return bestRow;
+  return Math.floor((bestRow + bestEnd) / 2);
 }
 
 export function silhouetteExtent(mask: Mask): { top: number; bottom: number } | null {

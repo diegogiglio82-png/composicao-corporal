@@ -18,6 +18,11 @@ const BODY_CM_PER_PX = (WALL_CM_PER_PX * (cameraToWallCm - heelsToWallCm - bodyO
 const FIGURE_HEIGHT_PX = 360; // rows 20..379
 const HEIGHT_CM = FIGURE_HEIGHT_PX * BODY_CM_PER_PX;
 
+// A4 sized so the body plane is exactly 0.1 cm/px (half-band of 5 px).
+const REALISTIC_WALL = (0.1 * cameraToWallCm) / (cameraToWallCm - heelsToWallCm - bodyOffsetCm);
+const REALISTIC_A4 = a4Quad(21.0 / REALISTIC_WALL, 29.7 / REALISTIC_WALL);
+const REALISTIC_HEIGHT_CM = FIGURE_HEIGHT_PX * 0.1;
+
 const ctx = (over: Partial<PhotoContext> = {}): PhotoContext => ({
   sex: 'M', heightCm: HEIGHT_CM, setup: DEFAULT_SETUP, waistRatio: 0.78,
   referenceA4LongPx: null, travel: false, ...over,
@@ -32,14 +37,16 @@ const photo = (fig: FigureOptions = {}, over: Partial<PhotoInput> = {}): PhotoIn
 
 describe('measurePhoto — front', () => {
   it('valid front photo: widths = synthetic px widths × body scale', () => {
-    const m = measurePhoto(photo(), ctx());
+    // Waist dip centred on the male waist level (120 + 0.78 * 130 = 221.4):
+    // 70 px there vs 90 px for the rest of the torso.
+    const m = measurePhoto(photo({ waistY: 221, waistDip: 10, waistSpan: 60 }), ctx());
     expect(m.flags).toEqual([]);
     expect(m.valid).toBe(true);
     expect(m.photoId).toBe('p1');
     expect(m.view).toBe('front');
     expect(m.cmPerPx).toBeCloseTo(BODY_CM_PER_PX, 9);
     expect(m.levels).not.toBeNull();
-    const expectedWaist = 90 * BODY_CM_PER_PX;
+    const expectedWaist = 70 * BODY_CM_PER_PX;
     expect(Math.abs(m.waistCm! / expectedWaist - 1)).toBeLessThanOrEqual(0.01);
     expect(m.neckCm).toBeCloseTo(20 * BODY_CM_PER_PX, 6);
     expect(m.hipCm).toBeCloseTo(120 * BODY_CM_PER_PX, 6);
@@ -145,14 +152,26 @@ describe('measurePhoto — front', () => {
     expect(tilt(2)).not.toContain('tilt_pose');
   });
 
-  it('band crossing a step in the silhouette -> mask_irregular, still valid', () => {
-    // Finer scale (210x297 px A4) -> half-band of ~5.9 px, so the neck band
-    // reaches the wider head base just above the neck plateau.
-    const fine = (0.1 * (cameraToWallCm - heelsToWallCm - bodyOffsetCm)) / cameraToWallCm;
-    const m = measurePhoto(photo({}, { a4: a4Quad(210, 297) }), ctx({ heightCm: FIGURE_HEIGHT_PX * fine }));
+  it('valid front photo at a realistic scale (~0.1 cm/px at the body)', () => {
+    const m = measurePhoto(photo({}, { a4: REALISTIC_A4 }), ctx({ heightCm: REALISTIC_HEIGHT_CM }));
+    expect(m.flags).toEqual([]);
+    expect(m.valid).toBe(true);
+    expect(m.cmPerPx).toBeCloseTo(0.1, 9);
+    expect(m.neckCm).toBeCloseTo(20 * 0.1, 6);
+    expect(m.waistCm).toBeCloseTo(90 * 0.1, 6);
+    expect(m.hipCm).toBeCloseTo(120 * 0.1, 6);
+  });
+
+  it('jagged mask inside a level band -> mask_irregular, still valid', () => {
+    const p = photo({}, { a4: REALISTIC_A4 });
+    // Trim 10 px off both sides of one row just below the male waist level (221.4).
+    const y = 223;
+    for (let x = 155; x < 165; x++) p.mask.data[y * p.mask.width + x] = 0;
+    for (let x = 235; x < 245; x++) p.mask.data[y * p.mask.width + x] = 0;
+    const m = measurePhoto(p, ctx({ heightCm: REALISTIC_HEIGHT_CM }));
     expect(m.flags).toEqual(['mask_irregular']);
     expect(m.valid).toBe(true);
-    expect(m.neckCm).toBeCloseTo(20 * fine, 6); // median ignores the few wider rows
+    expect(m.waistCm).toBeCloseTo(90 * 0.1, 6); // median ignores the jagged row
   });
 });
 

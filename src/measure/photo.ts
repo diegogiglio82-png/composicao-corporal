@@ -39,7 +39,8 @@ function lineTiltDeg(a: Landmark, b: Landmark): number {
   return (Math.atan2(Math.abs(b.y - a.y), Math.abs(b.x - a.x)) * 180) / Math.PI;
 }
 
-function wristTouchesBody(mask: Mask, wrist: Landmark, cx: number): boolean {
+function wristTouchesBody(mask: Mask, wrist: Landmark | undefined, cx: number): boolean {
+  if (!wrist) return false;
   const run = runAt(mask, wrist.y, cx);
   if (!run) return false;
   const col = Math.round(wrist.x);

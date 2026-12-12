@@ -48,6 +48,17 @@ describe('extremeRow', () => {
     expect(max).toBeGreaterThanOrEqual(20);
     expect(max).toBeLessThanOrEqual(22);
   });
+  it('returns the centre of a plateau of tied extremes, not its first row', () => {
+    // Narrow plateau rows 95-109 between wider rows: moving average ties on 97..107.
+    const m = makeMask(100, 200, (x, y) => Math.abs(x + 0.5 - 50) <= (y >= 95 && y < 110 ? 10 : 30));
+    const row = extremeRow(m, 80, 125, 50, 'min');
+    expect(row).toBeGreaterThanOrEqual(101);
+    expect(row).toBeLessThanOrEqual(103);
+    const wide = makeMask(100, 200, (x, y) => Math.abs(x + 0.5 - 50) <= (y >= 95 && y < 110 ? 30 : 10));
+    const maxRow = extremeRow(wide, 80, 125, 50, 'max');
+    expect(maxRow).toBeGreaterThanOrEqual(101);
+    expect(maxRow).toBeLessThanOrEqual(103);
+  });
   it('throws when no row has a run', () => {
     expect(() => extremeRow(hourglass, 0, 5, 0, 'min')).toThrow();
   });

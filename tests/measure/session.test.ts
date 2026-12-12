@@ -95,7 +95,9 @@ describe('measureSession', () => {
       prev({ neck, waist: base - 0.5, hip }),
       prev({ neck, waist: base, hip }),
       prev({ neck, waist: base + 0.5, hip }),
-      prev({ neck, waist: waist * 10, hip }), // 4th most recent: ignored
+      // 4th most recent: outside the window. Including it would pull the mean
+      // to ~0.99 x waist (no drift), so this distinguishes 3 entries from 4.
+      prev({ neck, waist: waist * 1.1, hip }),
     ];
     const out = measureSession(photos, ctx(), previous);
     expect(out.ok && out.result.sessionFlags).toEqual(['drift']);

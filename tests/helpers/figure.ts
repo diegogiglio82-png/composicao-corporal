@@ -8,6 +8,8 @@ export interface FigureOptions {
   waistY?: number;
   /** How many px of half-width the waist loses at its narrowest point. */
   waistDip?: number;
+  /** Rows over which the waist dip fades out on each side (default 15). */
+  waistSpan?: number;
   /**
    * 'front' (default) or 'side' (profile: same rows, smaller depths, and
    * shoulders/hips/wrists landmarks overlapping near the body axis).
@@ -32,7 +34,7 @@ export function makeFigure(opts: FigureOptions = {}): { mask: Mask; landmarks: L
   const height = opts.height ?? 400;
   const view = opts.view ?? 'front';
   const cx = width / 2;
-  const { waistY, waistDip = 10 } = opts;
+  const { waistY, waistDip = 10, waistSpan = 15 } = opts;
   const hw = HALF_WIDTHS[view];
 
   const halfWidthAt = (y: number): number => {
@@ -43,7 +45,7 @@ export function makeFigure(opts: FigureOptions = {}): { mask: Mask; landmarks: L
     if (y >= 115 && y < 135) return hw.shoulders;
     if (y >= 135 && y < 265) {
       if (waistY === undefined) return hw.torso;
-      return hw.torso - waistDip * Math.max(0, 1 - Math.abs(y - waistY) / 15);
+      return hw.torso - waistDip * Math.max(0, 1 - Math.abs(y - waistY) / waistSpan);
     }
     if (y >= 265 && y < 285) return hw.hips;
     if (y >= 285 && y < 380) return hw.legs;
