@@ -120,19 +120,23 @@ export function detectA4(img: RGBAImage, personMask?: Mask): Quad | null {
   const refined = refineQuad(img, box, Math.max(sx, sy));
   if (refined) return refined;
 
-  const left = box.left;
-  const right = box.right - 1;
-  const top = box.top;
-  const bottom = box.bottom - 1;
+  return boxToQuad(box);
+}
+
+/**
+ * Cantos da caixa grossa em coordenadas contínuas (bordas reais do retângulo), a mesma
+ * convenção do quadrilátero refinado e dos cantos marcados à mão: lado = right − left.
+ */
+export function boxToQuad(box: Box): Quad {
   return [
-    { x: left, y: top },
-    { x: right, y: top },
-    { x: right, y: bottom },
-    { x: left, y: bottom },
+    { x: box.left, y: box.top },
+    { x: box.right, y: box.top },
+    { x: box.right, y: box.bottom },
+    { x: box.left, y: box.bottom },
   ];
 }
 
-interface Box { left: number; right: number; top: number; bottom: number }
+export interface Box { left: number; right: number; top: number; bottom: number }
 /** Line `perp = c0 + c1 * along` (y = f(x) for top/bottom edges, x = f(y) for left/right). */
 interface EdgeLine { c0: number; c1: number }
 

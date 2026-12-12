@@ -41,10 +41,24 @@ function failedMeasure(photo: StoredPhoto, err: unknown): PhotoMeasure {
   return noPersonMeasure(photo.id, photo.view as 'front' | 'side', `Falha ao analisar a foto: ${errorText(err)}`);
 }
 
-/** Analisa (pelo cache) e mede; qualquer erro vira uma medida inválida com o motivo. */
+/** Erro de análise de uma foto específica (o modelo rodou, mas falhou nesta imagem). */
+class PhotoAnalysisError extends Error {}
+
+/**
+ * Analisa (pelo cache) e mede. Erros desta foto (análise ou medição) viram uma medida
+ * inválida com o motivo; falhas gerais (modelo que não carrega, foto ausente no
+ * armazenamento) propagam, para o chamador não trocar medidas válidas por falhas.
+ */
 async function measureSafely(photo: StoredPhoto, settings: Settings, session: Session): Promise<PhotoMeasure> {
+  let analysis: Analysis | null;
   try {
-    return measureOne(photo, await getAnalysis(photo.id), settings, session);
+    analysis = await getAnalysis(photo.id);
+  } catch (err) {
+    if (err instanceof PhotoAnalysisError) return failedMeasure(photo, err.cause ?? err);
+    throw err;
+  }
+  try {
+    return measureOne(photo, analysis, settings, session);
   } catch (err) {
     return failedMeasure(photo, err);
   }
@@ -145,7 +159,12 @@ export async function getAnalysis(photoId: string): Promise<Analysis | null> {
   await initVision();
   const bitmap = await loadBitmap(photoId);
   try {
-    const a = analyzeImage(bitmap);
+    let a: Analysis | null;
+    try {
+      a = analyzeImage(bitmap);
+    } catch (err) {
+      throw new PhotoAnalysisError(errorText(err), { cause: err });
+    }
     analyses.set(photoId, a);
     return a;
   } finally {

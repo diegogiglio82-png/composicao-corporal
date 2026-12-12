@@ -158,10 +158,16 @@ export async function resultScreen(root: HTMLElement, params: string[]): Promise
   };
 
   const confirmWaist = async (s: Session, st: Settings, ratio: number) => {
-    st.waistRatio = ratio;
+    const previous = { waistRatio: st.waistRatio, waistRatioConfirmed: st.waistRatioConfirmed };
+    st.waistRatio = ratio; // remeasureAll lê a proporção das configurações
     st.waistRatioConfirmed = true;
+    try {
+      await remeasureAll(s, st, (i, n) => { progress.textContent = `Remedindo foto ${i + 1} de ${n}…`; });
+    } catch (err) {
+      Object.assign(st, previous); // falha geral: nada foi trocado, volta ao estado anterior
+      throw err;
+    }
     await saveSettings(st);
-    await remeasureAll(s, st, (i, n) => { progress.textContent = `Remedindo foto ${i + 1} de ${n}…`; });
     await resave();
   };
 

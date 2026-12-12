@@ -145,3 +145,23 @@ describe('detectA4', () => {
     });
   });
 });
+
+describe('boxToQuad (fallback grosso)', () => {
+  it('usa coordenadas contínuas: lados iguais às larguras da caixa', async () => {
+    const { boxToQuad } = await import('../../src/measure/a4');
+    const q = boxToQuad({ left: 400, right: 484, top: 300, bottom: 419 });
+    const { longPx, shortPx } = quadSidesPx(q);
+    expect(longPx).toBeCloseTo(119, 6);
+    expect(shortPx).toBeCloseTo(84, 6);
+  });
+
+  it('concorda com o refinado numa folha alinhada (diferença < 0,5 px)', async () => {
+    const { boxToQuad } = await import('../../src/measure/a4');
+    const img = makeSheetImage(600, 800, { cx: 442, cy: 359.5, short: 84, long: 119, deg: 0 });
+    const refined = detectA4(img)!;
+    const r = quadSidesPx(refined);
+    const c = quadSidesPx(boxToQuad({ left: 400, right: 484, top: 300, bottom: 419 }));
+    expect(Math.abs(r.longPx - c.longPx)).toBeLessThan(0.5);
+    expect(Math.abs(r.shortPx - c.shortPx)).toBeLessThan(0.5);
+  });
+});
