@@ -4,7 +4,8 @@ const JPEG_QUALITY = 0.92;
 export interface NormalizedPhoto { blob: Blob; bitmap: ImageBitmap; width: number; height: number }
 
 /**
- * Aplica orientação EXIF, redimensiona para 2000 px de altura (sem ampliar) e recodifica em JPEG 0.92.
+ * Aplica orientação EXIF, redimensiona para exatamente 2000 px de altura (reduzindo ou ampliando,
+ * para que medidas em px sejam comparáveis entre fotos) e recodifica em JPEG 0.92.
  * O chamador é dono do `bitmap` retornado e deve chamar `close()` quando terminar.
  */
 export async function normalizePhoto(file: Blob): Promise<NormalizedPhoto> {
@@ -13,7 +14,7 @@ export async function normalizePhoto(file: Blob): Promise<NormalizedPhoto> {
   let width: number;
   let height: number;
   try {
-    height = Math.min(NORMALIZED_HEIGHT, src.height);
+    height = NORMALIZED_HEIGHT;
     width = Math.max(1, Math.round((src.width * height) / src.height));
     const canvas = new OffscreenCanvas(width, height);
     const ctx = canvas.getContext('2d');
