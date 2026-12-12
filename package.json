@@ -12,11 +12,14 @@
     "prebuild": "npm run models"
   },
   "devDependencies": {
+    "fake-indexeddb": "^6.2.9",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
     "vitest": "^5.1.2"
   },
   "dependencies": {
-    "@mediapipe/tasks-vision": "^1.4.0"
+    "@mediapipe/tasks-vision": "^1.4.0",
+    "fflate": "^0.8.4",
+    "idb": "^8.0.4"
   }
 }
