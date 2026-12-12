@@ -4,7 +4,7 @@ import type { Quad, View } from '../measure/types';
 import { getSession, getSettings, saveSession, saveSettings, type Session, type Settings, type StoredPhoto } from '../store/db';
 import { createRunner, errorText, fmt, fmtDate, h, KIND_TEXT, messageBox, navigate, VIEW_TEXT, type Cleanup } from './dom';
 import { exportBackupFile } from './home';
-import { failureText, FLAG_TEXT, isProcessed, referenceA4FromSession, sessionHasAlerts } from './logic';
+import { failureText, FLAG_TEXT, isProcessed, photoDiagnostics, referenceA4FromSession, sessionHasAlerts } from './logic';
 import { drawOverlay } from './overlay';
 import { clearView, discardPhotos, finalizeSession, getAnalysis, loadBitmap, remeasureAll, remeasurePhoto } from './process';
 import { a4Editor, waistPanel } from './result-tools';
@@ -133,7 +133,9 @@ export async function resultScreen(root: HTMLElement, params: string[]): Promise
       h('h3', null, `${VIEW_TEXT[photo.view]}${photo.a4Manual ? ' · A4 marcada à mão' : ''}`),
       canvas,
       status,
+      measure?.reason ? h('p', { class: 'bad' }, measure.reason) : null,
       measure && measure.flags.length > 0 ? h('ul', { class: 'flags' }, measure.flags.map((f) => h('li', null, FLAG_TEXT[f]))) : null,
+      measure && !measure.flags.includes('no_person') ? h('p', { class: 'hint diag' }, photoDiagnostics(measure)) : null,
       h('div', { class: 'row-buttons' },
         photo.view !== 'back' && !measure?.flags.includes('no_person')
           ? h('button', { class: missingA4 ? 'primary' : '', onclick: () => openA4Editor(photo, bitmap) },

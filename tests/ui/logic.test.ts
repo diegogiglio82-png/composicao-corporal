@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   clearReferences, FAILURE_TEXT, FLAG_TEXT, failureText, isProcessed, kindChangeNeedsRemeasure, noPersonMeasure,
-  previousResults, referenceA4FromSession, sessionHasAlerts, shouldShowUpdateBanner, sortQuad, testVariations,
+  photoDiagnostics, previousResults, referenceA4FromSession, sessionHasAlerts, shouldShowUpdateBanner, sortQuad, testVariations,
   todayLocal, waistRatioFromY, withExifFlag, withReferencesForSetup,
 } from '../../src/ui/logic';
 import type { PhotoMeasure } from '../../src/measure/photo';
@@ -245,5 +245,16 @@ describe('shouldShowUpdateBanner', () => {
     expect(shouldShowUpdateBanner(false, '#/', false)).toBe(false);
     expect(shouldShowUpdateBanner(true, '#/capture/abc/front', false)).toBe(false);
     expect(shouldShowUpdateBanner(true, '#/new/abc', true)).toBe(false);
+  });
+});
+
+describe('photoDiagnostics', () => {
+  it('altura estimada, origem da escala e lados da A4 em px', () => {
+    const m = { ...measure('f', 'front', true), scaleSource: 'a4' as const, a4LongPx: 312.44, a4ShortPx: 220.91, estimatedHeightCm: 177.83 };
+    expect(photoDiagnostics(m)).toBe('Altura estimada 177,8 cm · escala: A4 · A4 312,4 × 220,9 px');
+  });
+  it('sem A4: escala pela altura, sem altura estimada nem lados', () => {
+    const m = { ...measure('f', 'front', true, ['a4_missing']), scaleSource: 'height' as const };
+    expect(photoDiagnostics(m)).toBe('Altura estimada — · escala: altura · A4 —');
   });
 });

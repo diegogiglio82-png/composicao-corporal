@@ -2,9 +2,10 @@ import { exifChanged } from '../importer/exif';
 import { median } from '../measure/mask';
 import type { PhotoMeasure } from '../measure/photo';
 import { quadSidesPx } from '../measure/scale';
-import type { SessionResult } from '../measure/session';
+import { scaleSourceOf, type SessionResult } from '../measure/session';
 import type { Point, QcFlag, Quad } from '../measure/types';
 import type { ExifInfo, Session, Settings } from '../store/db';
+import { fmt } from './dom';
 
 /** Meta de repetibilidade: variação do % bruto entre sessões de teste do mesmo dia. */
 export const TEST_VARIATION_GOAL = 0.7;
@@ -147,6 +148,14 @@ export function withReferencesForSetup(prev: Settings | null, next: Settings): S
 /** Aviso de versão nova: só quando há uma, fora da captura e sem processamento em andamento. */
 export function shouldShowUpdateBanner(needRefresh: boolean, hash: string, busy: boolean): boolean {
   return needRefresh && !busy && !hash.startsWith('#/capture');
+}
+
+/** Linha de diagnóstico da foto: altura estimada, origem da escala e lados da A4 (px da foto normalizada). */
+export function photoDiagnostics(m: PhotoMeasure): string {
+  const height = m.estimatedHeightCm != null ? `${fmt(m.estimatedHeightCm)} cm` : '—';
+  const scale = scaleSourceOf(m) === 'a4' ? 'A4' : 'altura';
+  const a4 = m.a4LongPx != null && m.a4ShortPx != null ? `${fmt(m.a4LongPx)} × ${fmt(m.a4ShortPx)} px` : '—';
+  return `Altura estimada ${height} · escala: ${scale} · A4 ${a4}`;
 }
 
 /** Sessão já medida (com resultado ou motivo de falha); senão é rascunho. */

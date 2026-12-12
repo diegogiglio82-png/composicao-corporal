@@ -122,3 +122,4 @@ ul.flags { margin: 0.25rem 0 0.5rem; padding-left: 1.2rem; color: var(--warn); }
   box-shadow: 0 4px 16px rgb(0 0 0 / 15%);
 }
 .update-banner[hidden] { display: none; }
+.diag { font-size: 0.8rem; font-variant-numeric: tabular-nums; }

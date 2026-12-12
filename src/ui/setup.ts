@@ -22,7 +22,7 @@ function referenceText(s: Settings | null): string {
   const exif = s?.referenceExif
     ? [s.referenceExif.model ?? 'modelo desconhecido',
       s.referenceExif.focalLength !== null ? `${fmt(s.referenceExif.focalLength)} mm` : null,
-      `${s.referenceExif.width}×${s.referenceExif.height}`].filter(Boolean).join(', ')
+      s.referenceExif.width > 0 ? `${s.referenceExif.width}×${s.referenceExif.height}` : null].filter(Boolean).join(', ')
     : 'ainda não definida';
   return `A4 de referência: ${a4}. Câmera de referência: ${exif}.`;
 }
