@@ -14,7 +14,7 @@ function base(view: View = 'front'): FrameState {
     lm[15] = { ...lm[15], x: lm[15].x - 40 };
     lm[16] = { ...lm[16], x: lm[16].x + 40 };
   }
-  return { view, landmarks: lm, a4: quad(100), frameW: 400, frameH: 400, tiltDeg: 0, referenceA4LongPx: 100, travel: false };
+  return { view, landmarks: lm, a4: quad(100), frameW: 400, frameH: 400, tiltDeg: 0, referenceA4LongPx: 500, travel: false };
 }
 const withLm = (s: FrameState, fn: (lm: Landmarks) => void): FrameState => {
   const lm = s.landmarks!.map((l) => ({ ...l }));
@@ -52,6 +52,18 @@ describe('evaluateFrame', () => {
     expect(evaluateFrame({ ...base(), a4: quad(120), travel: true })).toEqual(['too_close']);
     expect(evaluateFrame({ ...base(), a4: quad(80), travel: true })).toEqual(['too_far']);
     expect(evaluateFrame({ ...base(), a4: quad(150), referenceA4LongPx: null })).toEqual([]);
+  });
+  it('converts live A4 size to normalized pixels using frameH', () => {
+    const s = { ...base(), frameH: 3840, frameW: 2160, referenceA4LongPx: 100 };
+    const lm = s.landmarks!.map((l) => ({ ...l, x: l.x * 5, y: l.y * 9.6 }));
+    const f = { ...s, landmarks: lm };
+    expect(evaluateFrame({ ...f, a4: quad(192) })).toEqual([]);
+    expect(evaluateFrame({ ...f, a4: quad(200) })).toEqual(['too_close']);
+    expect(evaluateFrame({ ...f, a4: quad(185) })).toEqual(['too_far']);
+  });
+  it('degenerate torso (mouth not above shoulders) -> not_full_body', () => {
+    const s = withLm(base(), (l) => { l[9].y = 130; l[10].y = 130; });
+    expect(evaluateFrame(s)).toEqual(['not_full_body']);
   });
   it('shoulders_tilted (front)', () => {
     expect(evaluateFrame(withLm(base(), (l) => { l[11].y -= 6; l[12].y += 6; }))).toEqual(['shoulders_tilted']);

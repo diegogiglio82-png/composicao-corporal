@@ -1,5 +1,6 @@
 import { bodyAxis, LM } from '../measure/levels';
 import { quadSidesPx } from '../measure/scale';
+import { NORMALIZED_HEIGHT } from '../vision/normalize';
 import type { Landmarks, Quad, View } from '../measure/types';
 
 export type GuideIssue = 'no_person' | 'not_full_body' | 'a4_missing' | 'too_close' | 'too_far'
@@ -48,7 +49,8 @@ export function evaluateFrame(s: FrameState): GuideIssue[] {
     issues.push('a4_missing');
   } else if (s.referenceA4LongPx) {
     const tol = s.travel ? 0.15 : 0.03;
-    const { longPx } = quadSidesPx(s.a4);
+    // The reference lives in normalized-photo pixels; convert the live measurement.
+    const longPx = quadSidesPx(s.a4).longPx * NORMALIZED_HEIGHT / s.frameH;
     if (longPx > s.referenceA4LongPx * (1 + tol)) issues.push('too_close');
     else if (longPx < s.referenceA4LongPx * (1 - tol)) issues.push('too_far');
   }
@@ -58,6 +60,7 @@ export function evaluateFrame(s: FrameState): GuideIssue[] {
   const sR = lm[LM.shoulderR];
   const shoulderWidth = Math.abs(sL.x - sR.x);
   const neckSpan = shoulderY - mouthY;
+  if (neckSpan <= 0) return [...issues.filter((i) => i !== 'not_full_body'), 'not_full_body'];
 
   if (s.view === 'side') {
     if (shoulderWidth / neckSpan > 0.6) issues.push('not_profile');

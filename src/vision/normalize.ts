@@ -1,4 +1,4 @@
-const TARGET_HEIGHT = 2000;
+export const NORMALIZED_HEIGHT = 2000;
 const JPEG_QUALITY = 0.92;
 
 export interface NormalizedPhoto { blob: Blob; bitmap: ImageBitmap; width: number; height: number }
@@ -13,7 +13,7 @@ export async function normalizePhoto(file: Blob): Promise<NormalizedPhoto> {
   let width: number;
   let height: number;
   try {
-    height = Math.min(TARGET_HEIGHT, src.height);
+    height = Math.min(NORMALIZED_HEIGHT, src.height);
     width = Math.max(1, Math.round((src.width * height) / src.height));
     const canvas = new OffscreenCanvas(width, height);
     const ctx = canvas.getContext('2d');
