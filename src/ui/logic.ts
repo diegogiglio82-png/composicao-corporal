@@ -4,7 +4,7 @@ import type { PhotoMeasure } from '../measure/photo';
 import { quadSidesPx } from '../measure/scale';
 import type { SessionResult } from '../measure/session';
 import type { Point, QcFlag, Quad } from '../measure/types';
-import type { ExifInfo, Session } from '../store/db';
+import type { ExifInfo, Session, Settings } from '../store/db';
 
 /** Meta de repetibilidade: variação do % bruto entre sessões de teste do mesmo dia. */
 export const TEST_VARIATION_GOAL = 0.7;
@@ -121,6 +121,22 @@ export function withExifFlag(m: PhotoMeasure, ref: ExifInfo | null, cur: ExifInf
 
 export function sessionHasAlerts(s: Session): boolean {
   return (s.result?.sessionFlags.length ?? 0) > 0 || s.measures.some((m) => m.flags.length > 0);
+}
+
+/** Configuração sem a referência da A4 nem a da câmera (EXIF): a próxima sessão aceita as redefine. */
+export function clearReferences(s: Settings): Settings {
+  return { ...s, referenceA4LongPx: null, referenceExif: null };
+}
+
+/**
+ * Ao salvar a configuração: se a distância câmera–parede ou calcanhares–parede mudou, a A4
+ * de referência (e a câmera) deixam de valer e são apagadas.
+ */
+export function withReferencesForSetup(prev: Settings | null, next: Settings): Settings {
+  if (!prev) return next;
+  const moved = prev.setup.cameraToWallCm !== next.setup.cameraToWallCm
+    || prev.setup.heelsToWallCm !== next.setup.heelsToWallCm;
+  return moved ? clearReferences(next) : next;
 }
 
 /** Sessão já medida (com resultado ou motivo de falha); senão é rascunho. */

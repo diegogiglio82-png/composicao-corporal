@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
-  FAILURE_TEXT, FLAG_TEXT, failureText, isProcessed, noPersonMeasure, previousResults, referenceA4FromSession,
-  sessionHasAlerts, sortQuad, testVariations, todayLocal, waistRatioFromY, withExifFlag,
+  clearReferences, FAILURE_TEXT, FLAG_TEXT, failureText, isProcessed, noPersonMeasure, previousResults,
+  referenceA4FromSession, sessionHasAlerts, sortQuad, testVariations, todayLocal, waistRatioFromY,
+  withExifFlag, withReferencesForSetup,
 } from '../../src/ui/logic';
 import type { PhotoMeasure } from '../../src/measure/photo';
 import type { SessionResult } from '../../src/measure/session';
 import type { QcFlag, Quad } from '../../src/measure/types';
-import type { ExifInfo, Session, StoredPhoto } from '../../src/store/db';
+import type { ExifInfo, Session, Settings, StoredPhoto } from '../../src/store/db';
+import { DEFAULT_SETUP } from '../../src/measure/types';
 
 function result(bodyFatRaw: number, waist = 80, scaleSource: SessionResult['scaleSource'] = { front: 'a4', side: 'a4' }): SessionResult {
   const t = { neck: 38, waist, hip: 95 };
@@ -198,5 +200,29 @@ describe('noPersonMeasure', () => {
   });
   it('guarda o motivo quando a análise falhou', () => {
     expect(noPersonMeasure('p1', 'front', 'Falha: x').reason).toBe('Falha: x');
+  });
+});
+
+describe('referências da A4 e da câmera', () => {
+  const exif: ExifInfo = { model: 'SM-S921B', focalLength: 6.3, width: 3000, height: 4000 };
+  const settings = (over: Partial<Settings> = {}): Settings => ({
+    sex: 'M', heightCm: 178, birthDate: '1990-01-01', setup: DEFAULT_SETUP,
+    waistRatio: 0.78, waistRatioConfirmed: true, referenceA4LongPx: 312, referenceExif: exif, ...over,
+  });
+  it('clearReferences apaga só a referência da A4 e o EXIF', () => {
+    expect(clearReferences(settings())).toEqual(settings({ referenceA4LongPx: null, referenceExif: null }));
+  });
+  it('mudar a distância câmera–parede ou calcanhares–parede apaga as referências', () => {
+    const prev = settings();
+    const camera = settings({ setup: { ...DEFAULT_SETUP, cameraToWallCm: 250 } });
+    const heels = settings({ setup: { ...DEFAULT_SETUP, heelsToWallCm: 25 } });
+    expect(withReferencesForSetup(prev, camera)).toMatchObject({ referenceA4LongPx: null, referenceExif: null });
+    expect(withReferencesForSetup(prev, heels)).toMatchObject({ referenceA4LongPx: null, referenceExif: null });
+  });
+  it('outras mudanças (ou primeira configuração) mantêm as referências', () => {
+    const prev = settings();
+    const next = settings({ heightCm: 180, setup: { ...DEFAULT_SETUP, bodyOffsetCm: 12 } });
+    expect(withReferencesForSetup(prev, next)).toEqual(next);
+    expect(withReferencesForSetup(null, next)).toEqual(next);
   });
 });

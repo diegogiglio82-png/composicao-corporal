@@ -1,6 +1,7 @@
 import { A4_LONG_CM, DEFAULT_SETUP, type Sex } from '../measure/types';
 import { getSettings, requestPersistence, saveSettings, type Settings } from '../store/db';
 import { errorText, fmt, h, messageBox, navigate } from './dom';
+import { clearReferences, withReferencesForSetup } from './logic';
 import { protocolChecklist } from './protocol';
 
 const DEFAULT_WAIST_RATIO = 0.78;
@@ -16,8 +17,18 @@ function numberField(label: string, value: number, step: string, hint?: (v: numb
 
 const inSheets = (cm: number) => `≈ ${fmt(cm / A4_LONG_CM)} folhas A4 (lado maior)`;
 
+function referenceText(s: Settings | null): string {
+  const a4 = s?.referenceA4LongPx != null ? `${fmt(s.referenceA4LongPx)} px (lado maior, foto normalizada)` : 'ainda não definida';
+  const exif = s?.referenceExif
+    ? [s.referenceExif.model ?? 'modelo desconhecido',
+      s.referenceExif.focalLength !== null ? `${fmt(s.referenceExif.focalLength)} mm` : null,
+      `${s.referenceExif.width}×${s.referenceExif.height}`].filter(Boolean).join(', ')
+    : 'ainda não definida';
+  return `A4 de referência: ${a4}. Câmera de referência: ${exif}.`;
+}
+
 export async function setupScreen(root: HTMLElement): Promise<void> {
-  const current = await getSettings();
+  let current = await getSettings();
   const setup = current?.setup ?? DEFAULT_SETUP;
   const msg = messageBox();
 
@@ -39,6 +50,9 @@ export async function setupScreen(root: HTMLElement): Promise<void> {
       h('legend', null, 'Distâncias do setup'),
       h('p', { class: 'hint' }, 'Meça com a própria folha A4: o lado maior tem 29,7 cm.'),
       camera.el, heels.el, offset.el,
+      h('p', { class: 'hint' },
+        'O perfil é medido no plano da marca dos calcanhares, então a profundidade absoluta tem um '
+        + 'erro constante, que a calibração com a bioimpedância absorve.'),
     ),
     msg.el,
     h('button', { type: 'submit', class: 'primary' }, 'Salvar'),
@@ -56,14 +70,14 @@ export async function setupScreen(root: HTMLElement): Promise<void> {
       msg.show('A câmera precisa estar mais longe da parede do que o corpo.');
       return;
     }
-    const settings: Settings = {
+    const settings: Settings = withReferencesForSetup(current, {
       sex: sex.value as Sex, heightCm, birthDate: birth.value,
       setup: { cameraToWallCm, heelsToWallCm, bodyOffsetCm },
       waistRatio: current?.waistRatio ?? DEFAULT_WAIST_RATIO,
       waistRatioConfirmed: current?.waistRatioConfirmed ?? false,
       referenceA4LongPx: current?.referenceA4LongPx ?? null,
       referenceExif: current?.referenceExif ?? null,
-    };
+    });
     try {
       await saveSettings(settings);
       await requestPersistence();
@@ -73,6 +87,25 @@ export async function setupScreen(root: HTMLElement): Promise<void> {
     }
   });
 
+  const refMsg = messageBox();
+  const refText = h('p', { class: 'hint' }, referenceText(current));
+  const resetBtn = h('button', {
+    type: 'button',
+    onclick: async () => {
+      if (!current || !confirm('Apagar a referência da A4 e da câmera? A próxima sessão normal aceita define novas.')) return;
+      try {
+        const cleared = clearReferences(current);
+        await saveSettings(cleared);
+        current = cleared;
+        refText.textContent = referenceText(current);
+        refMsg.show('Referências apagadas.', 'info');
+      } catch (err) {
+        refMsg.show(`Não foi possível apagar: ${errorText(err)}`);
+      }
+    },
+  }, 'Redefinir referência da A4 e da câmera');
+  resetBtn.disabled = !current;
+
   root.append(
     h('header', { class: 'bar' },
       current ? h('a', { href: '#/', class: 'back' }, '‹ Voltar') : null,
@@ -80,6 +113,13 @@ export async function setupScreen(root: HTMLElement): Promise<void> {
     ),
     h('main', { class: 'page' },
       form,
+      h('section', { class: 'card stack' },
+        h('h2', null, 'Referências'),
+        refText,
+        h('p', { class: 'hint' }, 'Mudar a distância da câmera ou dos calcanhares apaga as referências ao salvar.'),
+        resetBtn,
+        refMsg.el,
+      ),
       h('h2', null, 'Protocolo'),
       protocolChecklist(),
     ),
