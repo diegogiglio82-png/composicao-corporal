@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8" /><title>debug visão</title></head>
+<body>
+  <input id="file" type="file" accept="image/*" />
+  <pre id="log"></pre>
+  <canvas id="out" style="max-width:100%"></canvas>
+  <script type="module">
+    import { normalizePhoto } from './src/vision/normalize.ts';
+    import { initVision, analyzeImage, toRGBAImage } from './src/vision/vision.ts';
+    import { detectA4 } from './src/measure/a4.ts';
+    const log = (t) => (document.getElementById('log').textContent += t + '\n');
+    document.getElementById('file').onchange = async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      const { bitmap, width, height } = await normalizePhoto(f);
+      log(`normalizada: ${width}x${height}`);
+      await initVision();
+      const r = analyzeImage(bitmap);
+      const canvas = document.getElementById('out');
+      canvas.width = width; canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0);
+      if (!r) { log('nenhuma pose'); return; }
+      const img = ctx.getImageData(0, 0, width, height);
+      for (let i = 0; i < r.mask.data.length; i++) if (r.mask.data[i]) img.data[i * 4 + 0] = 255;
+      ctx.putImageData(img, 0, 0);
+      ctx.fillStyle = 'lime';
+      for (const l of r.landmarks) { ctx.beginPath(); ctx.arc(l.x, l.y, 8, 0, 7); ctx.fill(); }
+      const quad = detectA4(toRGBAImage(bitmap), r.mask);
+      log(`A4: ${quad ? JSON.stringify(quad) : 'não detectado'}`);
+      if (quad) {
+        ctx.strokeStyle = 'cyan'; ctx.lineWidth = 6; ctx.beginPath();
+        quad.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+        ctx.closePath(); ctx.stroke();
+      }
+    };
+  </script>
+</body>
+</html>
