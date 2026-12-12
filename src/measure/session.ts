@@ -1,7 +1,7 @@
 import { ellipseCircumference } from './ellipse';
 import { median } from './mask';
 import { navyBodyFat } from './navy';
-import type { PhotoContext, PhotoMeasure } from './photo';
+import type { PhotoContext, PhotoMeasure, ScaleSource } from './photo';
 
 export interface SessionResult {
   widths: { neck: number; waist: number; hip: number };
@@ -10,6 +10,8 @@ export interface SessionResult {
   bodyFatRaw: number;
   usedPhotoIds: string[]; discardedPhotoIds: string[];
   sessionFlags: ('drift')[];
+  /** Scale used per view: 'a4' when the median came from A4-scaled photos only. */
+  scaleSource: { front: ScaleSource; side: ScaleSource };
 }
 export type SessionOutcome =
   | { ok: true; result: SessionResult }
@@ -26,6 +28,17 @@ interface MeasuredPhoto extends PhotoMeasure { neckCm: number; waistCm: number; 
 const isMeasured = (p: PhotoMeasure): p is MeasuredPhoto =>
   p.valid && p.neckCm !== null && p.waistCm !== null && p.hipCm !== null;
 
+/** Scale source of a measure; measures stored before the field existed are inferred from 'a4_missing'. */
+export const scaleSourceOf = (p: PhotoMeasure): ScaleSource =>
+  p.scaleSource ?? (p.flags.includes('a4_missing') ? 'height' : 'a4');
+
+/** Photos of one view that enter the median: only the A4-scaled ones when there is any. */
+function photosForView(measured: MeasuredPhoto[], view: 'front' | 'side'): { photos: MeasuredPhoto[]; source: ScaleSource } {
+  const all = measured.filter((p) => p.view === view);
+  const withA4 = all.filter((p) => scaleSourceOf(p) === 'a4');
+  return withA4.length > 0 ? { photos: withA4, source: 'a4' } : { photos: all, source: 'height' };
+}
+
 function medianPerLevel(photos: MeasuredPhoto[]): Triple {
   return {
     neck: median(photos.map((p) => p.neckCm)),
@@ -40,14 +53,15 @@ function medianPerLevel(photos: MeasuredPhoto[]): Triple {
  * Throws if the Navy formula cannot be computed from the measured circumferences.
  */
 export function measureSession(photos: PhotoMeasure[], ctx: PhotoContext, previous: SessionResult[]): SessionOutcome {
-  const used = photos.filter(isMeasured);
-  const fronts = used.filter((p) => p.view === 'front');
-  const sides = used.filter((p) => p.view === 'side');
-  if (fronts.length === 0) return { ok: false, reason: 'no_valid_front' };
-  if (sides.length === 0) return { ok: false, reason: 'no_valid_side' };
+  const measured = photos.filter(isMeasured);
+  const front = photosForView(measured, 'front');
+  const side = photosForView(measured, 'side');
+  if (front.photos.length === 0) return { ok: false, reason: 'no_valid_front' };
+  if (side.photos.length === 0) return { ok: false, reason: 'no_valid_side' };
+  const usedIds = new Set([...front.photos, ...side.photos].map((p) => p.photoId));
 
-  const widths = medianPerLevel(fronts);
-  const depths = medianPerLevel(sides);
+  const widths = medianPerLevel(front.photos);
+  const depths = medianPerLevel(side.photos);
   const circumferences: Triple = {
     neck: ellipseCircumference(widths.neck, depths.neck),
     waist: ellipseCircumference(widths.waist, depths.waist),
@@ -83,9 +97,10 @@ export function measureSession(photos: PhotoMeasure[], ctx: PhotoContext, previo
     ok: true,
     result: {
       widths, depths, circumferences, bodyFatRaw,
-      usedPhotoIds: used.map((p) => p.photoId),
-      discardedPhotoIds: photos.filter((p) => !isMeasured(p)).map((p) => p.photoId),
+      usedPhotoIds: photos.filter((p) => usedIds.has(p.photoId)).map((p) => p.photoId),
+      discardedPhotoIds: photos.filter((p) => !usedIds.has(p.photoId)).map((p) => p.photoId),
       sessionFlags,
+      scaleSource: { front: front.source, side: side.source },
     },
   };
 }

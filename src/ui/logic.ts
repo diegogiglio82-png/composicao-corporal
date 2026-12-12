@@ -57,13 +57,18 @@ export function waistRatioFromY(y: number, shoulderY: number, hipY: number): num
 
 const newestFirst = (a: Session, b: Session) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt);
 
+/** Sessão cujo resultado usou a escala pela altura em alguma vista (sessões antigas sem o campo contam como A4). */
+const heightScaled = (r: SessionResult): boolean =>
+  r.scaleSource?.front === 'height' || r.scaleSource?.side === 'height';
+
 /**
  * Resultados das (até) 3 sessões mais recentes com resultado e data até a da atual, exceto a
- * própria e as de teste; mais recente primeiro (base da checagem de deriva).
+ * própria, as de teste e as com escala pela altura; mais recente primeiro (base da checagem de deriva).
  */
 export function previousResults(sessions: Session[], current: Session): SessionResult[] {
   return sessions
     .filter((s) => s.id !== current.id && s.kind !== 'test' && s.result !== null && s.date <= current.date)
+    .filter((s) => !heightScaled(s.result as SessionResult))
     .sort(newestFirst)
     .slice(0, PREVIOUS_WINDOW)
     .map((s) => s.result as SessionResult);
@@ -98,11 +103,13 @@ export function referenceA4FromSession(session: Session): number | null {
   return sides.length > 0 ? median(sides) : null;
 }
 
-/** Medida de foto em que o modelo não encontrou pessoa. */
-export function noPersonMeasure(photoId: string, view: 'front' | 'side'): PhotoMeasure {
+/** Medida de foto em que o modelo não encontrou pessoa (ou falhou: `reason` diz por quê). */
+export function noPersonMeasure(photoId: string, view: 'front' | 'side', reason?: string): PhotoMeasure {
   return {
     photoId, view, levels: null, cmPerPx: null,
     neckCm: null, waistCm: null, hipCm: null, flags: ['no_person'], valid: false,
+    scaleSource: 'height', a4LongPx: null, a4ShortPx: null, estimatedHeightCm: null,
+    ...(reason !== undefined ? { reason } : {}),
   };
 }
 

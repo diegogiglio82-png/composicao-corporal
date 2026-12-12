@@ -61,6 +61,21 @@ describe('evaluateFrame', () => {
     expect(evaluateFrame({ ...f, a4: quad(200) })).toEqual(['too_close']);
     expect(evaluateFrame({ ...f, a4: quad(185) })).toEqual(['too_far']);
   });
+  it('side: only the more visible of each pair (shoulders, hips, ankles) must be visible', () => {
+    const hiddenFar = withLm(base('side'), (l) => { for (const i of [11, 23, 27]) l[i].visibility = 0.1; });
+    expect(evaluateFrame(hiddenFar)).toEqual([]);
+    expect(evaluateFrame(withLm(base('side'), (l) => { l[27].visibility = 0.2; l[28].visibility = 0.3; })))
+      .toEqual(['not_full_body']);
+    expect(evaluateFrame(withLm(base('side'), (l) => { l[23].visibility = 0.2; l[24].visibility = 0.3; })))
+      .toEqual(['not_full_body']);
+    // Front still needs both ankles.
+    expect(evaluateFrame(withLm(base(), (l) => { l[27].visibility = 0.1; }))).toEqual(['not_full_body']);
+  });
+  it('side: the hidden far shoulder does not move the body axis', () => {
+    // Far shoulder estimated far above: with averaging, the neck span would collapse.
+    const s = withLm(base('side'), (l) => { l[11] = { x: l[11].x, y: 40, visibility: 0.1 }; });
+    expect(evaluateFrame(s)).toEqual([]);
+  });
   it('degenerate torso (mouth not above shoulders) -> not_full_body', () => {
     const s = withLm(base(), (l) => { l[9].y = 130; l[10].y = 130; });
     expect(evaluateFrame(s)).toEqual(['not_full_body']);

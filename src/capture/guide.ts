@@ -1,4 +1,4 @@
-import { bodyAxis, LM } from '../measure/levels';
+import { bodyAxis, LM, moreVisible } from '../measure/levels';
 import { quadSidesPx } from '../measure/scale';
 import { NORMALIZED_HEIGHT } from '../vision/normalize';
 import type { Landmarks, Quad, View } from '../measure/types';
@@ -40,7 +40,12 @@ export function evaluateFrame(s: FrameState): GuideIssue[] {
   const issues: GuideIssue[] = [];
 
   const inFrame = (p: { x: number; y: number }) => p.x >= 0 && p.x <= s.frameW && p.y >= 0 && p.y <= s.frameH;
-  const fullBody = [lm[LM.nose], lm[LM.ankleL], lm[LM.ankleR]].every((p) => p.visibility >= MIN_VISIBILITY && inFrame(p));
+  // Side: the far side is often hidden, so only the more visible of each pair counts.
+  const required = s.view === 'side'
+    ? [lm[LM.nose], ...([[LM.shoulderL, LM.shoulderR], [LM.hipL, LM.hipR], [LM.ankleL, LM.ankleR]] as const)
+      .map(([l, r]) => moreVisible(lm[l], lm[r]))]
+    : [lm[LM.nose], lm[LM.ankleL], lm[LM.ankleR]];
+  const fullBody = required.every((p) => p.visibility >= MIN_VISIBILITY && inFrame(p));
   if (!fullBody) issues.push('not_full_body');
 
   if (s.tiltDeg !== null && s.tiltDeg > MAX_PHONE_TILT_DEG) issues.push('phone_tilted');
@@ -55,7 +60,7 @@ export function evaluateFrame(s: FrameState): GuideIssue[] {
     else if (longPx < s.referenceA4LongPx * (1 - tol)) issues.push('too_far');
   }
 
-  const { shoulderY, mouthY, cx } = bodyAxis(lm);
+  const { shoulderY, mouthY, cx } = bodyAxis(lm, s.view === 'side' ? 'side' : 'front');
   const sL = lm[LM.shoulderL];
   const sR = lm[LM.shoulderR];
   const shoulderWidth = Math.abs(sL.x - sR.x);

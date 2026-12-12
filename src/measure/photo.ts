@@ -1,4 +1,4 @@
-import { bodyAxis, findLevels, LM } from './levels';
+import { bodyAxis, findLevels, LM, moreVisible } from './levels';
 import { bandWidths, median, runAt, silhouetteExtent } from './mask';
 import { bodyScale, cmPerPxWall, estimatedHeightCm, quadSidesPx } from './scale';
 import type { Landmark, Landmarks, Levels, Mask, QcFlag, Quad, Setup, Sex } from './types';
@@ -11,10 +11,19 @@ export interface PhotoContext {
   sex: Sex; heightCm: number; setup: Setup; waistRatio: number;
   referenceA4LongPx: number | null; travel: boolean;
 }
+export type ScaleSource = 'a4' | 'height';
 export interface PhotoMeasure {
   photoId: string; view: 'front' | 'side'; levels: Levels | null; cmPerPx: number | null;
   neckCm: number | null; waistCm: number | null; hipCm: number | null; // largura (frente) ou profundidade (perfil)
   flags: QcFlag[]; valid: boolean;
+  /** Where the scale came from: the A4 sheet, or the user's height when there is no A4. */
+  scaleSource: ScaleSource;
+  /** A4 sides in normalized-photo px (null without A4). */
+  a4LongPx: number | null; a4ShortPx: number | null;
+  /** Silhouette height with the A4 scale (null without A4: it would just echo the user's height). */
+  estimatedHeightCm: number | null;
+  /** Why the photo could not be analysed (e.g. the model threw). */
+  reason?: string;
 }
 
 const MIN_VISIBILITY = 0.5;
@@ -28,11 +37,23 @@ const MAX_MASK_IRREGULARITY = 0.08;
 const HALF_BAND_CM = 0.5;
 
 /** Flags that only warn; every other flag makes the photo invalid. */
-const WARNING_FLAGS: ReadonlySet<QcFlag> = new Set<QcFlag>(['a4_missing', 'mask_irregular']);
+const WARNING_FLAGS: ReadonlySet<QcFlag> = new Set<QcFlag>(['a4_missing', 'mask_irregular', 'height']);
 
-const REQUIRED_LANDMARKS = [
-  LM.nose, LM.shoulderL, LM.shoulderR, LM.hipL, LM.hipR, LM.ankleL, LM.ankleR,
-];
+const LANDMARK_PAIRS = [[LM.shoulderL, LM.shoulderR], [LM.hipL, LM.hipR], [LM.ankleL, LM.ankleR]] as const;
+
+const isVisible = (l: Landmark | undefined): l is Landmark => l !== undefined && l.visibility >= MIN_VISIBILITY;
+
+/**
+ * Nose plus shoulders, hips and ankles. Front: both of each pair. Side: the far side is often
+ * hidden, so only the more visible landmark of each pair must be visible.
+ */
+function requiredLandmarksVisible(lm: Landmarks, view: 'front' | 'side'): boolean {
+  if (!isVisible(lm[LM.nose])) return false;
+  return LANDMARK_PAIRS.every(([l, r]) => {
+    if (lm[l] === undefined || lm[r] === undefined) return false;
+    return view === 'side' ? isVisible(moreVisible(lm[l], lm[r])) : isVisible(lm[l]) && isVisible(lm[r]);
+  });
+}
 
 /** Angle of the line a-b relative to the horizontal, in degrees (0..90). */
 function lineTiltDeg(a: Landmark, b: Landmark): number {
@@ -50,26 +71,31 @@ function wristTouchesBody(mask: Mask, wrist: Landmark | undefined, cx: number): 
 export function measurePhoto(input: PhotoInput, ctx: PhotoContext): PhotoMeasure {
   const { photoId, view, mask, landmarks, a4, phoneTiltDeg } = input;
   const flags: QcFlag[] = [];
+  const scaleSource: ScaleSource = a4 ? 'a4' : 'height';
+  const sides = a4 ? quadSidesPx(a4) : null;
+  const scaleInfo = {
+    scaleSource, a4LongPx: sides?.longPx ?? null, a4ShortPx: sides?.shortPx ?? null,
+    estimatedHeightCm: null as number | null,
+  };
   const noPerson = (cmPerPx: number | null): PhotoMeasure => ({
     photoId, view, levels: null, cmPerPx, neckCm: null, waistCm: null, hipCm: null,
-    flags: [...flags, 'no_person'], valid: false,
+    flags: [...flags, 'no_person'], valid: false, ...scaleInfo,
   });
 
   const extent = silhouetteExtent(mask);
-  const landmarksVisible = REQUIRED_LANDMARKS.every(
-    (i) => landmarks[i] !== undefined && landmarks[i].visibility >= MIN_VISIBILITY,
-  );
-  if (!extent || !landmarksVisible) return noPerson(null);
+  if (!extent || !requiredLandmarksVisible(landmarks, view)) return noPerson(null);
 
   // Scale: A4 on the wall projected to the body plane, else the user's height.
   let cmPerPx: number;
-  if (a4) {
+  if (a4 && sides) {
     cmPerPx = bodyScale(cmPerPxWall(a4), ctx.setup);
     if (ctx.referenceA4LongPx !== null) {
       const tol = ctx.travel ? A4_SIZE_TOL_TRAVEL : A4_SIZE_TOL;
-      if (Math.abs(quadSidesPx(a4).longPx / ctx.referenceA4LongPx - 1) > tol) flags.push('a4_size');
+      if (Math.abs(sides.longPx / ctx.referenceA4LongPx - 1) > tol) flags.push('a4_size');
     }
+    // Warning only: a mismatch hints at a wrong distance or a bad mask, but does not void the photo.
     const estimated = estimatedHeightCm(mask, cmPerPx);
+    scaleInfo.estimatedHeightCm = estimated;
     if (estimated === null || Math.abs(estimated / ctx.heightCm - 1) > HEIGHT_TOL) flags.push('height');
   } else {
     // Height check skipped: it would be tautological with a height-based scale.
@@ -77,7 +103,7 @@ export function measurePhoto(input: PhotoInput, ctx: PhotoContext): PhotoMeasure
     flags.push('a4_missing');
   }
 
-  const axis = bodyAxis(landmarks);
+  const axis = bodyAxis(landmarks, view);
   if (view === 'front') {
     if (
       lineTiltDeg(landmarks[LM.shoulderL], landmarks[LM.shoulderR]) > MAX_POSE_TILT_DEG ||
@@ -97,7 +123,7 @@ export function measurePhoto(input: PhotoInput, ctx: PhotoContext): PhotoMeasure
 
   let levels: Levels;
   try {
-    levels = findLevels(mask, landmarks, ctx.sex, ctx.waistRatio);
+    levels = findLevels(mask, landmarks, ctx.sex, ctx.waistRatio, view);
   } catch {
     return noPerson(cmPerPx);
   }
@@ -118,6 +144,6 @@ export function measurePhoto(input: PhotoInput, ctx: PhotoContext): PhotoMeasure
   return {
     photoId, view, levels, cmPerPx,
     neckCm: neckPx * cmPerPx, waistCm: waistPx * cmPerPx, hipCm: hipPx * cmPerPx,
-    flags, valid: flags.every((f) => WARNING_FLAGS.has(f)),
+    flags, valid: flags.every((f) => WARNING_FLAGS.has(f)), ...scaleInfo,
   };
 }

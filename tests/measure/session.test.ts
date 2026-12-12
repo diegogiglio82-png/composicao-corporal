@@ -16,14 +16,20 @@ const pm = (
   view: 'front' | 'side',
   cm: { neck: number; waist: number; hip: number },
   valid = true,
+  scaleSource: 'a4' | 'height' = 'a4',
 ): PhotoMeasure => ({
   photoId: `${view}-${++seq}`, view, levels: { neckY: 100, waistY: 200, hipY: 270 }, cmPerPx: 0.1,
-  neckCm: cm.neck, waistCm: cm.waist, hipCm: cm.hip, flags: valid ? [] : ['phone_tilt'], valid,
+  neckCm: cm.neck, waistCm: cm.waist, hipCm: cm.hip,
+  flags: [...(valid ? [] : ['phone_tilt' as const]), ...(scaleSource === 'height' ? ['a4_missing' as const] : [])],
+  valid, scaleSource,
+  a4LongPx: scaleSource === 'a4' ? 300 : null, a4ShortPx: scaleSource === 'a4' ? 212 : null,
+  estimatedHeightCm: scaleSource === 'a4' ? 178 : null,
 });
 
 const prev = (circ: { neck: number; waist: number; hip: number }): SessionResult => ({
   widths: { neck: 0, waist: 0, hip: 0 }, depths: { neck: 0, waist: 0, hip: 0 },
   circumferences: circ, bodyFatRaw: 0, usedPhotoIds: [], discardedPhotoIds: [], sessionFlags: [],
+  scaleSource: { front: 'a4', side: 'a4' },
 });
 
 describe('measureSession', () => {
@@ -47,6 +53,35 @@ describe('measureSession', () => {
     expect(r.usedPhotoIds).toEqual([f1.photoId, f2.photoId, f3.photoId, s1.photoId]);
     expect(r.discardedPhotoIds).toEqual([]);
     expect(r.sessionFlags).toEqual([]);
+  });
+
+  it('per view: when any valid photo has an A4 scale, height-scaled photos are left out', () => {
+    const f1 = pm('front', { neck: 12, waist: 30, hip: 34 });
+    const f2 = pm('front', { neck: 13, waist: 32, hip: 36 });
+    const fh = pm('front', { neck: 20, waist: 50, hip: 50 }, true, 'height');
+    const sh1 = pm('side', { neck: 11, waist: 24, hip: 26 }, true, 'height');
+    const sh2 = pm('side', { neck: 11, waist: 26, hip: 28 }, true, 'height');
+    const out = measureSession([f1, fh, f2, sh1, sh2], ctx(), []);
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.result.widths).toEqual({ neck: 12.5, waist: 31, hip: 35 }); // fh ignored
+    expect(out.result.depths).toEqual({ neck: 11, waist: 25, hip: 27 }); // no A4 in profile: height scale used
+    expect(out.result.scaleSource).toEqual({ front: 'a4', side: 'height' });
+    expect(out.result.usedPhotoIds).toEqual([f1.photoId, f2.photoId, sh1.photoId, sh2.photoId]);
+    expect(out.result.discardedPhotoIds).toEqual([fh.photoId]);
+  });
+
+  it('measures stored before scaleSource existed: inferred from the a4_missing flag', () => {
+    const old = (p: PhotoMeasure): PhotoMeasure => {
+      const { scaleSource: _s, ...rest } = p;
+      return rest as PhotoMeasure;
+    };
+    const f1 = old(pm('front', { neck: 12, waist: 30, hip: 34 }));
+    const fh = old(pm('front', { neck: 20, waist: 50, hip: 50 }, true, 'height'));
+    const s1 = old(pm('side', { neck: 11, waist: 24, hip: 26 }));
+    const out = measureSession([f1, fh, s1], ctx(), []);
+    expect(out.ok && out.result.widths).toEqual({ neck: 12, waist: 30, hip: 34 });
+    expect(out.ok && out.result.scaleSource).toEqual({ front: 'a4', side: 'a4' });
   });
 
   it('ignores invalid photos and lists them as discarded', () => {

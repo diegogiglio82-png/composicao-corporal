@@ -8,11 +8,11 @@ import type { SessionResult } from '../../src/measure/session';
 import type { QcFlag, Quad } from '../../src/measure/types';
 import type { ExifInfo, Session, StoredPhoto } from '../../src/store/db';
 
-function result(bodyFatRaw: number, waist = 80): SessionResult {
+function result(bodyFatRaw: number, waist = 80, scaleSource: SessionResult['scaleSource'] = { front: 'a4', side: 'a4' }): SessionResult {
   const t = { neck: 38, waist, hip: 95 };
   return {
     widths: t, depths: t, circumferences: t, bodyFatRaw,
-    usedPhotoIds: [], discardedPhotoIds: [], sessionFlags: [],
+    usedPhotoIds: [], discardedPhotoIds: [], sessionFlags: [], scaleSource,
   };
 }
 
@@ -24,7 +24,10 @@ function session(id: string, date: string, createdAt: string, extra: Partial<Ses
 }
 
 function measure(photoId: string, view: 'front' | 'side', valid: boolean, flags: QcFlag[] = []): PhotoMeasure {
-  return { photoId, view, levels: null, cmPerPx: null, neckCm: null, waistCm: null, hipCm: null, flags, valid };
+  return {
+    photoId, view, levels: null, cmPerPx: null, neckCm: null, waistCm: null, hipCm: null, flags, valid,
+    scaleSource: 'a4', a4LongPx: null, a4ShortPx: null, estimatedHeightCm: null,
+  };
 }
 
 const rect = (x: number, y: number, w: number, h: number): Quad =>
@@ -81,6 +84,17 @@ describe('previousResults', () => {
       session('travel', '2026-12-10', '2026-12-10T07:00', { kind: 'travel', result: result(14) }),
     ];
     expect(previousResults(all, cur).map((r) => r.bodyFatRaw)).toEqual([14, 13, 12]);
+  });
+  it('exclui sessões com escala pela altura em qualquer vista', () => {
+    const cur = session('cur', '2026-12-10', '2026-12-10T08:00', { result: result(99) });
+    const all = [
+      cur,
+      session('a', '2026-11-01', '2026-11-01T08:00', { result: result(10) }),
+      session('hf', '2026-11-08', '2026-11-08T08:00', { result: result(11, 80, { front: 'height', side: 'a4' }) }),
+      session('hs', '2026-11-09', '2026-11-09T08:00', { result: result(12, 80, { front: 'a4', side: 'height' }) }),
+      session('b', '2026-11-10', '2026-11-10T08:00', { result: result(13) }),
+    ];
+    expect(previousResults(all, cur).map((r) => r.bodyFatRaw)).toEqual([13, 10]);
   });
   it('lista vazia quando não há outras sessões válidas', () => {
     const cur = session('cur', '2026-12-10', 't', { result: result(1) });
@@ -179,6 +193,10 @@ describe('noPersonMeasure', () => {
     expect(noPersonMeasure('p1', 'side')).toEqual({
       photoId: 'p1', view: 'side', levels: null, cmPerPx: null,
       neckCm: null, waistCm: null, hipCm: null, flags: ['no_person'], valid: false,
+      scaleSource: 'height', a4LongPx: null, a4ShortPx: null, estimatedHeightCm: null,
     });
+  });
+  it('guarda o motivo quando a análise falhou', () => {
+    expect(noPersonMeasure('p1', 'front', 'Falha: x').reason).toBe('Falha: x');
   });
 });

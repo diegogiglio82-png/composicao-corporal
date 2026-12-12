@@ -12,6 +12,27 @@ describe('bodyAxis', () => {
     expect(a.cx).toBe(200);
     expect(LM.hipL).toBe(23);
   });
+
+  it("'side' uses the more visible landmark of each pair instead of the average", () => {
+    const { landmarks } = makeFigure({ view: 'side' });
+    const lm = landmarks.map((l) => ({ ...l }));
+    lm[LM.shoulderL] = { x: 190, y: 110, visibility: 0.2 }; // far side, hidden
+    lm[LM.shoulderR] = { x: 210, y: 124, visibility: 0.9 };
+    lm[LM.hipL] = { x: 196, y: 240, visibility: 0.9 };
+    lm[LM.hipR] = { x: 230, y: 262, visibility: 0.3 };
+    lm[LM.mouthL] = { x: 195, y: 60, visibility: 0.1 };
+    lm[LM.mouthR] = { x: 205, y: 72, visibility: 0.8 };
+    const a = bodyAxis(lm, 'side');
+    expect(a.shoulderY).toBe(124);
+    expect(a.hipY).toBe(240);
+    expect(a.mouthY).toBe(72);
+    expect(a.cx).toBe((210 + 196) / 2);
+    // Front behaviour is unchanged: plain averages.
+    const f = bodyAxis(lm);
+    expect(f.shoulderY).toBe(117);
+    expect(f.cx).toBe((190 + 210 + 196 + 230) / 4);
+    expect(bodyAxis(lm, 'front')).toEqual(f);
+  });
 });
 
 describe('findLevels', () => {

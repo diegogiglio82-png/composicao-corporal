@@ -97,6 +97,24 @@ describe('measurePhoto — front', () => {
     expect(m.flags).toEqual(['a4_missing']);
     expect(m.valid).toBe(true);
     expect(m.cmPerPx).toBeCloseTo(180 / FIGURE_HEIGHT_PX, 9);
+    expect(m.scaleSource).toBe('height');
+    expect(m.a4LongPx).toBeNull();
+    expect(m.a4ShortPx).toBeNull();
+    expect(m.estimatedHeightCm).toBeNull(); // tautological with a height-based scale
+  });
+
+  it('with A4 records the scale source, the A4 sides in px and the estimated height', () => {
+    const m = measurePhoto(photo(), ctx({ heightCm: HEIGHT_CM * 1.03 }));
+    expect(m.scaleSource).toBe('a4');
+    expect(m.a4LongPx).toBeCloseTo(99, 9);
+    expect(m.a4ShortPx).toBeCloseTo(70, 9);
+    expect(m.estimatedHeightCm).toBeCloseTo(HEIGHT_CM, 9);
+  });
+
+  it('a front photo with one shoulder hidden -> no_person', () => {
+    const p = photo();
+    p.landmarks[LM.shoulderR] = { ...p.landmarks[LM.shoulderR], visibility: 0.2 };
+    expect(measurePhoto(p, ctx()).flags).toContain('no_person');
   });
 
   it('A4 5% smaller than the reference -> a4_size invalid; with travel -> valid', () => {
@@ -114,10 +132,10 @@ describe('measurePhoto — front', () => {
     expect(m.flags).toEqual([]);
   });
 
-  it('estimated height off by > 2% -> height invalid', () => {
+  it('estimated height off by > 2% -> height warning, photo stays valid', () => {
     const m = measurePhoto(photo(), ctx({ heightCm: HEIGHT_CM * 1.03 }));
-    expect(m.flags).toContain('height');
-    expect(m.valid).toBe(false);
+    expect(m.flags).toEqual(['height']);
+    expect(m.valid).toBe(true);
     const ok = measurePhoto(photo(), ctx({ heightCm: HEIGHT_CM * 1.015 }));
     expect(ok.flags).not.toContain('height');
   });
@@ -193,6 +211,21 @@ describe('measurePhoto — side', () => {
     const m = measurePhoto(p, ctx()); // 40 / (120 - 70) = 0.8 > 0.6
     expect(m.flags).toContain('side_rotated');
     expect(m.valid).toBe(false);
+  });
+
+  it('far-side shoulder/hip/ankle hidden -> still valid (only the more visible of each pair is required)', () => {
+    const p = photo({ view: 'side' });
+    for (const i of [LM.shoulderL, LM.hipL, LM.ankleL]) p.landmarks[i] = { ...p.landmarks[i], visibility: 0.1 };
+    const m = measurePhoto(p, ctx());
+    expect(m.flags).toEqual([]);
+    expect(m.valid).toBe(true);
+    expect(m.waistCm).toBeCloseTo(60 * BODY_CM_PER_PX, 6);
+  });
+
+  it('both ankles hidden in profile -> no_person', () => {
+    const p = photo({ view: 'side' });
+    for (const i of [LM.ankleL, LM.ankleR]) p.landmarks[i] = { ...p.landmarks[i], visibility: 0.3 };
+    expect(measurePhoto(p, ctx()).flags).toContain('no_person');
   });
 
   it('side_rotated is not checked on front photos', () => {
