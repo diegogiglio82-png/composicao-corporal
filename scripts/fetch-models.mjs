@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -11,11 +11,12 @@ mkdirSync(wasmDest, { recursive: true });
 for (const f of readdirSync(wasmSrc)) cpSync(join(wasmSrc, f), join(wasmDest, f));
 console.log(`wasm copiado para ${wasmDest}`);
 
+const MIN_BYTES = 1024 * 1024;
 const BASE = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker';
 for (const variant of ['heavy', 'lite']) {
   const name = `pose_landmarker_${variant}.task`;
   const dest = join(modelsDir, name);
-  if (existsSync(dest)) {
+  if (existsSync(dest) && statSync(dest).size > MIN_BYTES) {
     console.log(`${name} já existe, pulando`);
     continue;
   }
@@ -23,5 +24,10 @@ for (const variant of ['heavy', 'lite']) {
   console.log(`baixando ${url}`);
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Falha ao baixar ${name}: HTTP ${res.status}`);
-  writeFileSync(dest, Buffer.from(await res.arrayBuffer()));
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length <= MIN_BYTES) throw new Error(`${name} baixado com tamanho suspeito (${buf.length} bytes)`);
+  const part = `${dest}.part`;
+  writeFileSync(part, buf);
+  if (existsSync(dest)) unlinkSync(dest);
+  renameSync(part, dest);
 }
