@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  clearReferences, FAILURE_TEXT, FLAG_TEXT, failureText, isProcessed, noPersonMeasure, previousResults,
-  referenceA4FromSession, sessionHasAlerts, sortQuad, testVariations, todayLocal, waistRatioFromY,
-  withExifFlag, withReferencesForSetup,
+  clearReferences, FAILURE_TEXT, FLAG_TEXT, failureText, isProcessed, kindChangeNeedsRemeasure, noPersonMeasure,
+  previousResults, referenceA4FromSession, sessionHasAlerts, shouldShowUpdateBanner, sortQuad, testVariations,
+  todayLocal, waistRatioFromY, withExifFlag, withReferencesForSetup,
 } from '../../src/ui/logic';
 import type { PhotoMeasure } from '../../src/measure/photo';
 import type { SessionResult } from '../../src/measure/session';
@@ -224,5 +224,26 @@ describe('referências da A4 e da câmera', () => {
     const next = settings({ heightCm: 180, setup: { ...DEFAULT_SETUP, bodyOffsetCm: 12 } });
     expect(withReferencesForSetup(prev, next)).toEqual(next);
     expect(withReferencesForSetup(null, next)).toEqual(next);
+  });
+});
+
+describe('kindChangeNeedsRemeasure', () => {
+  it('só quando entra ou sai de viagem (muda a tolerância da A4) e já há medidas', () => {
+    expect(kindChangeNeedsRemeasure('normal', 'travel', true)).toBe(true);
+    expect(kindChangeNeedsRemeasure('travel', 'test', true)).toBe(true);
+    expect(kindChangeNeedsRemeasure('normal', 'test', true)).toBe(false);
+    expect(kindChangeNeedsRemeasure('travel', 'travel', true)).toBe(false);
+    expect(kindChangeNeedsRemeasure('normal', 'travel', false)).toBe(false);
+  });
+});
+
+describe('shouldShowUpdateBanner', () => {
+  it('só com versão nova, fora da captura e sem processamento em andamento', () => {
+    expect(shouldShowUpdateBanner(true, '#/', false)).toBe(true);
+    expect(shouldShowUpdateBanner(true, '', false)).toBe(true);
+    expect(shouldShowUpdateBanner(true, '#/result/abc', false)).toBe(true);
+    expect(shouldShowUpdateBanner(false, '#/', false)).toBe(false);
+    expect(shouldShowUpdateBanner(true, '#/capture/abc/front', false)).toBe(false);
+    expect(shouldShowUpdateBanner(true, '#/new/abc', true)).toBe(false);
   });
 });

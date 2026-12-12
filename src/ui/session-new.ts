@@ -1,7 +1,7 @@
 import type { View } from '../measure/types';
 import { deleteSession, getSession, getSettings, saveSession, type Session } from '../store/db';
 import { createRunner, h, KIND_TEXT, messageBox, navigate, VIEW_TEXT } from './dom';
-import { todayLocal } from './logic';
+import { kindChangeNeedsRemeasure, todayLocal } from './logic';
 import { finalizeSession, remeasureAll, replaceView } from './process';
 
 const MAX_PHOTOS_PER_VIEW = 3;
@@ -33,15 +33,26 @@ export async function newSessionScreen(root: HTMLElement, params: string[]): Pro
     (Object.keys(KIND_TEXT) as Session['kind'][]).map((k) =>
       h('option', { value: k, selected: (session?.kind ?? 'normal') === k }, KIND_TEXT[k])),
   );
-  /** Salva data/tipo; se o tipo mudou e já há medidas, remede (o tipo 'viagem' muda o QC). */
+  /**
+   * Salva data/tipo. Entrar ou sair de 'viagem' muda o QC da A4, então as fotos são remedidas;
+   * o novo tipo só fica valendo se a remedição der certo (senão volta ao anterior e mostra o erro).
+   */
   const saveMeta = async () => {
     if (!session) return;
-    const kindChanged = session.kind !== kind.value;
-    session.date = date.value || session.date;
-    session.kind = kind.value as Session['kind'];
-    if (kindChanged && session.measures.length > 0) {
-      await remeasureAll(session, settings, (i, n) => { progress.textContent = `Remedindo foto ${i + 1} de ${n}…`; });
+    const previousKind = session.kind;
+    const nextKind = kind.value as Session['kind'];
+    if (kindChangeNeedsRemeasure(previousKind, nextKind, session.measures.length > 0)) {
+      session.kind = nextKind; // remeasureAll lê o tipo da sessão
+      try {
+        await remeasureAll(session, settings, (i, n) => { progress.textContent = `Remedindo foto ${i + 1} de ${n}…`; });
+      } catch (err) {
+        session.kind = previousKind;
+        kind.value = previousKind;
+        throw err;
+      }
     }
+    session.kind = nextKind;
+    session.date = date.value || session.date;
     await saveSession(session);
   };
   date.addEventListener('change', () => void run('Salvando…', saveMeta));

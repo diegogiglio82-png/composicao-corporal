@@ -123,6 +123,11 @@ export function sessionHasAlerts(s: Session): boolean {
   return (s.result?.sessionFlags.length ?? 0) > 0 || s.measures.some((m) => m.flags.length > 0);
 }
 
+/** Mudar o tipo da sessão só afeta as medidas quando entra ou sai de 'travel' (tolerância da A4). */
+export function kindChangeNeedsRemeasure(from: Session['kind'], to: Session['kind'], hasMeasures: boolean): boolean {
+  return hasMeasures && (from === 'travel') !== (to === 'travel');
+}
+
 /** Configuração sem a referência da A4 nem a da câmera (EXIF): a próxima sessão aceita as redefine. */
 export function clearReferences(s: Settings): Settings {
   return { ...s, referenceA4LongPx: null, referenceExif: null };
@@ -137,6 +142,11 @@ export function withReferencesForSetup(prev: Settings | null, next: Settings): S
   const moved = prev.setup.cameraToWallCm !== next.setup.cameraToWallCm
     || prev.setup.heelsToWallCm !== next.setup.heelsToWallCm;
   return moved ? clearReferences(next) : next;
+}
+
+/** Aviso de versão nova: só quando há uma, fora da captura e sem processamento em andamento. */
+export function shouldShowUpdateBanner(needRefresh: boolean, hash: string, busy: boolean): boolean {
+  return needRefresh && !busy && !hash.startsWith('#/capture');
 }
 
 /** Sessão já medida (com resultado ou motivo de falha); senão é rascunho. */

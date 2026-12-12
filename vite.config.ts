@@ -10,7 +10,8 @@ export default defineConfig({
   },
   plugins: [
     VitePWA({
-      registerType: 'autoUpdate',
+      // Versão nova só entra quando o usuário toca em "Atualizar" (src/pwa.ts).
+      registerType: 'prompt',
       includeAssets: ['icons/*.png'],
       manifest: {
         name: 'Composição Corporal',

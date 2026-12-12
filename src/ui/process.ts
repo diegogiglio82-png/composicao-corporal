@@ -9,6 +9,7 @@ import {
 } from '../store/db';
 import { normalizePhoto } from '../vision/normalize';
 import { analyzeImage, initVision, toRGBAImage } from '../vision/vision';
+import { errorText } from './dom';
 import { noPersonMeasure, previousResults, withExifFlag } from './logic';
 
 export interface Analysis { landmarks: Landmarks; mask: Mask }
@@ -35,6 +36,20 @@ function measureOne(photo: StoredPhoto, analysis: Analysis | null, settings: Set
   return withExifFlag(m, settings.referenceExif, photo.exif);
 }
 
+/** Medida inválida (como 'no_person') de uma foto cuja análise ou medição lançou erro. */
+function failedMeasure(photo: StoredPhoto, err: unknown): PhotoMeasure {
+  return noPersonMeasure(photo.id, photo.view as 'front' | 'side', `Falha ao analisar a foto: ${errorText(err)}`);
+}
+
+/** Analisa (pelo cache) e mede; qualquer erro vira uma medida inválida com o motivo. */
+async function measureSafely(photo: StoredPhoto, settings: Settings, session: Session): Promise<PhotoMeasure> {
+  try {
+    return measureOne(photo, await getAnalysis(photo.id), settings, session);
+  } catch (err) {
+    return failedMeasure(photo, err);
+  }
+}
+
 /**
  * Normaliza, guarda e mede uma foto, acrescentando-a à sessão (mutável; o chamador salva
  * sessão e settings). Fotos de costas são guardadas mas não medidas. Na primeira importação
@@ -57,10 +72,17 @@ export async function addPhoto(
     await savePhotoBlob(id, norm.blob);
     session.photos.push(photo);
     if (input.view === 'back') return;
-    const analysis = analyzeImage(norm.bitmap);
-    analyses.set(id, analysis);
-    if (analysis) photo.a4 = detectA4(toRGBAImage(norm.bitmap), analysis.mask);
-    session.measures.push(measureOne(photo, analysis, settings, session));
+    let measure: PhotoMeasure;
+    try {
+      const analysis = analyzeImage(norm.bitmap);
+      analyses.set(id, analysis);
+      if (analysis) photo.a4 = detectA4(toRGBAImage(norm.bitmap), analysis.mask);
+      measure = measureOne(photo, analysis, settings, session);
+    } catch (err) {
+      // A foto fica guardada e aparece como descartada, com o motivo.
+      measure = failedMeasure(photo, err);
+    }
+    session.measures.push(measure);
   } finally {
     norm.bitmap.close();
   }
@@ -135,7 +157,7 @@ export async function getAnalysis(photoId: string): Promise<Analysis | null> {
 export async function remeasurePhoto(session: Session, settings: Settings, photoId: string): Promise<void> {
   const photo = session.photos.find((p) => p.id === photoId);
   if (!photo || photo.view === 'back') return;
-  const m = measureOne(photo, await getAnalysis(photoId), settings, session);
+  const m = await measureSafely(photo, settings, session);
   const i = session.measures.findIndex((x) => x.photoId === photoId);
   if (i >= 0) session.measures[i] = m;
   else session.measures.push(m);
@@ -149,7 +171,7 @@ export async function remeasureAll(
   const measures: PhotoMeasure[] = [];
   for (const [i, p] of photos.entries()) {
     onProgress?.(i, photos.length);
-    measures.push(measureOne(p, await getAnalysis(p.id), settings, session));
+    measures.push(await measureSafely(p, settings, session));
   }
   session.measures = measures;
 }

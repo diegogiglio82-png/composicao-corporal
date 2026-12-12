@@ -56,6 +56,20 @@ export function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** Evento disparado em `window` quando começa ou termina uma ação do executor (`createRunner`). */
+export const BUSY_EVENT = 'app-busy-change';
+let busyCount = 0;
+
+/** Há alguma ação de tela (processar, salvar, remedir…) em andamento? */
+export function isBusy(): boolean {
+  return busyCount > 0;
+}
+
+function changeBusy(delta: 1 | -1): void {
+  busyCount = Math.max(0, busyCount + delta);
+  window.dispatchEvent(new Event(BUSY_EVENT));
+}
+
 export type MessageBox = ReturnType<typeof messageBox>;
 
 /**
@@ -70,6 +84,7 @@ export function createRunner(root: HTMLElement, progress: HTMLElement, msg: Mess
     progress.textContent = label;
     progress.hidden = false;
     msg.clear();
+    changeBusy(1);
     try {
       await action();
     } catch (err) {
@@ -77,6 +92,7 @@ export function createRunner(root: HTMLElement, progress: HTMLElement, msg: Mess
     } finally {
       controls.forEach((c) => { c.disabled = false; });
       progress.hidden = true;
+      changeBusy(-1);
     }
   };
 }

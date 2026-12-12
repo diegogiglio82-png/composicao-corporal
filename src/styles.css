@@ -115,3 +115,10 @@ ul.flags { margin: 0.25rem 0 0.5rem; padding-left: 1.2rem; color: var(--warn); }
 }
 .cam-count[hidden] { display: none; }
 .cam-close { position: absolute; right: 1rem; bottom: 1rem; left: 1rem; }
+.update-banner {
+  position: fixed; left: 0.75rem; right: 0.75rem; bottom: 0.75rem; z-index: 30;
+  display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+  padding: 0.5rem 0.75rem; background: var(--card); border: 1px solid #dde1e6; border-radius: 10px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 15%);
+}
+.update-banner[hidden] { display: none; }

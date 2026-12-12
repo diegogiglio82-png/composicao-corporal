@@ -1,4 +1,5 @@
 import './styles.css';
+import { setupUpdatePrompt } from './pwa';
 import { getSettings } from './store/db';
 import { captureScreen } from './ui/capture';
 import { errorText, h, navigate, type Cleanup, type Screen } from './ui/dom';
@@ -49,3 +50,4 @@ async function render(): Promise<void> {
 
 window.addEventListener('hashchange', () => void render());
 void render();
+setupUpdatePrompt();
