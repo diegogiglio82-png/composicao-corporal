@@ -1,0 +1,117 @@
+import { exifChanged } from '../importer/exif';
+import { median } from '../measure/mask';
+import type { PhotoMeasure } from '../measure/photo';
+import { quadSidesPx } from '../measure/scale';
+import type { SessionResult } from '../measure/session';
+import type { Point, QcFlag, Quad } from '../measure/types';
+import type { ExifInfo, Session } from '../store/db';
+
+/** Meta de repetibilidade: variação do % bruto entre sessões de teste do mesmo dia. */
+export const TEST_VARIATION_GOAL = 0.7;
+const PREVIOUS_WINDOW = 3;
+
+export const FLAG_TEXT: Record<QcFlag, string> = {
+  no_person: 'Corpo não encontrado',
+  a4_missing: 'Folha A4 não encontrada (escala pela altura)',
+  a4_size: 'Tamanho da A4 diferente da referência: confira a distância',
+  height: 'Altura estimada diferente da configurada',
+  tilt_pose: 'Ombros ou quadril inclinados',
+  arms_touching: 'Braços encostados no corpo',
+  side_rotated: 'Perfil girado: fique de lado para a câmera',
+  phone_tilt: 'Celular fora do nível',
+  mask_irregular: 'Contorno irregular no nível de medida',
+  exif_changed: 'Configuração da câmera mudou (EXIF)',
+};
+
+export const FAILURE_TEXT: Record<string, string> = {
+  no_valid_front: 'Nenhuma foto de frente válida',
+  no_valid_side: 'Nenhuma foto de perfil válida',
+};
+
+export const failureText = (reason: string): string => FAILURE_TEXT[reason] ?? reason;
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** Data local no formato YYYY-MM-DD. */
+export function todayLocal(d = new Date()): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** Ordena 4 cantos tocados em qualquer ordem como [TL, TR, BR, BL] (coordenadas de tela, y para baixo). */
+export function sortQuad(points: Point[]): Quad {
+  if (points.length !== 4) throw new Error('sortQuad precisa de 4 pontos');
+  const cx = points.reduce((s, p) => s + p.x, 0) / 4;
+  const cy = points.reduce((s, p) => s + p.y, 0) / 4;
+  const byAngle = [...points].sort((a, b) => Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx));
+  let start = 0;
+  byAngle.forEach((p, i) => { if (p.x + p.y < byAngle[start].x + byAngle[start].y) start = i; });
+  const q = [0, 1, 2, 3].map((i) => byAngle[(start + i) % 4]);
+  return [q[0], q[1], q[2], q[3]];
+}
+
+/** Proporção da cintura entre a linha dos ombros e a do quadril, limitada a [0, 1]. */
+export function waistRatioFromY(y: number, shoulderY: number, hipY: number): number {
+  const r = (y - shoulderY) / (hipY - shoulderY);
+  return Math.min(1, Math.max(0, r));
+}
+
+const newestFirst = (a: Session, b: Session) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt);
+
+/** Resultados das (até) 3 sessões mais recentes com resultado, exceto a atual; mais recente primeiro. */
+export function previousResults(sessions: Session[], currentId: string): SessionResult[] {
+  return sessions
+    .filter((s) => s.id !== currentId && s.result !== null)
+    .sort(newestFirst)
+    .slice(0, PREVIOUS_WINDOW)
+    .map((s) => s.result as SessionResult);
+}
+
+export interface TestVariation { date: string; count: number; variation: number; ok: boolean }
+
+/** Por dia, máx − mín do % bruto das sessões 'test' com resultado (só dias com ≥ 2). Mais recente primeiro. */
+export function testVariations(sessions: Session[]): TestVariation[] {
+  const byDate = new Map<string, number[]>();
+  for (const s of sessions) {
+    if (s.kind !== 'test' || !s.result) continue;
+    const list = byDate.get(s.date) ?? [];
+    list.push(s.result.bodyFatRaw);
+    byDate.set(s.date, list);
+  }
+  return [...byDate.entries()]
+    .filter(([, v]) => v.length >= 2)
+    .map(([date, v]) => {
+      const variation = Math.max(...v) - Math.min(...v);
+      return { date, count: v.length, variation, ok: variation <= TEST_VARIATION_GOAL + 1e-9 };
+    })
+    .sort((a, b) => b.date.localeCompare(a.date));
+}
+
+/** Mediana do lado maior da A4 (px da foto normalizada) nas fotos de frente válidas com A4. */
+export function referenceA4FromSession(session: Session): number | null {
+  const valid = new Set(session.measures.filter((m) => m.view === 'front' && m.valid).map((m) => m.photoId));
+  const sides = session.photos
+    .filter((p) => p.view === 'front' && p.a4 && valid.has(p.id))
+    .map((p) => quadSidesPx(p.a4 as Quad).longPx);
+  return sides.length > 0 ? median(sides) : null;
+}
+
+/** Medida de foto em que o modelo não encontrou pessoa. */
+export function noPersonMeasure(photoId: string, view: 'front' | 'side'): PhotoMeasure {
+  return {
+    photoId, view, levels: null, cmPerPx: null,
+    neckCm: null, waistCm: null, hipCm: null, flags: ['no_person'], valid: false,
+  };
+}
+
+/** Acrescenta o aviso 'exif_changed' (não invalida a foto). */
+export function withExifFlag(m: PhotoMeasure, ref: ExifInfo | null, cur: ExifInfo | null): PhotoMeasure {
+  if (!ref || !cur || !exifChanged(ref, cur) || m.flags.includes('exif_changed')) return m;
+  return { ...m, flags: [...m.flags, 'exif_changed'] };
+}
+
+export function sessionHasAlerts(s: Session): boolean {
+  return (s.result?.sessionFlags.length ?? 0) > 0 || s.measures.some((m) => m.flags.length > 0);
+}
+
+/** Sessão já medida (com resultado ou motivo de falha); senão é rascunho. */
+export const isProcessed = (s: Session): boolean => s.result !== null || s.failureReason !== null;

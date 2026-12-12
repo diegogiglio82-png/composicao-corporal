@@ -1,0 +1,180 @@
+import type { CameraHandle } from '../capture/camera';
+import { startCamera } from '../capture/camera';
+import { evaluateFrame, ISSUE_TEXT, ReadyTimer, type GuideIssue } from '../capture/guide';
+import { watchTilt } from '../capture/orientation';
+import { beep, say } from '../capture/voice';
+import { detectA4 } from '../measure/a4';
+import type { Quad, View } from '../measure/types';
+import { getSession, getSettings, saveSession } from '../store/db';
+import { analyzeVideoFrame, initVision } from '../vision/vision';
+import { errorText, h, navigate, VIEW_TEXT, type Cleanup } from './dom';
+import { addPhoto, clearView } from './process';
+
+const A4_INTERVAL_MS = 500;
+const SMALL_FRAME_H = 480;
+const VOICE_MIN_GAP_MS = 3000;
+const SHOTS = 3;
+const SHOT_GAP_MS = 700;
+/** Costas: só quadro inteiro e nível. */
+const BACK_CHECKS = new Set<GuideIssue>(['no_person', 'not_full_body', 'phone_tilted']);
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+const OUTLINE = {
+  front: 'M32 40H68M35 40L38 100M65 40L62 100M38 100H62M40 100L42 190M60 100L58 190M32 40L18 100M68 40L82 100',
+  side: 'M50 32V100M50 42H78M50 100L48 190M50 100L54 190',
+};
+
+function poseOutline(view: View): HTMLElement {
+  const el = h('div', { class: 'cam-outline' });
+  const d = view === 'side' ? OUTLINE.side : OUTLINE.front;
+  el.innerHTML = `<svg viewBox="0 0 100 200" preserveAspectRatio="xMidYMid meet">
+    <circle cx="50" cy="22" r="10" /><path d="${d}" /></svg>`;
+  return el;
+}
+
+export async function captureScreen(root: HTMLElement, params: string[]): Promise<Cleanup | void> {
+  const [sessionId, viewParam] = params;
+  const view = viewParam as View;
+  const [settings, session] = await Promise.all([getSettings(), getSession(sessionId)]);
+  if (!settings) return navigate('/setup');
+  if (!session) return navigate('/');
+
+  const video = h('video', { class: 'cam-video', playsInline: true, muted: true, autoplay: true });
+  const issueEl = h('p', { class: 'cam-issue' }, 'Iniciando câmera…');
+  const countEl = h('p', { class: 'cam-count', hidden: true });
+  root.append(h('div', { class: 'cam' },
+    video, poseOutline(view),
+    h('p', { class: 'cam-view' }, VIEW_TEXT[view]),
+    issueEl, countEl,
+    h('button', { class: 'cam-close', onclick: () => navigate(`/new/${sessionId}`) }, 'Cancelar'),
+  ));
+
+  let cam: CameraHandle | null = null;
+  let raf = 0;
+  let stopTilt: () => void = () => {};
+  const stopDevices = () => {
+    cancelAnimationFrame(raf);
+    cam?.stop();
+    cam = null;
+    stopTilt();
+  };
+  const cleanup = () => {
+    stopDevices();
+    if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
+  };
+  const fail = (text: string) => {
+    stopDevices();
+    issueEl.textContent = text;
+    issueEl.classList.add('error');
+  };
+
+  try {
+    issueEl.textContent = 'Carregando modelos…';
+    await initVision();
+    if (!root.isConnected) return cleanup;
+    issueEl.textContent = 'Iniciando câmera…';
+    cam = await startCamera(video);
+  } catch (err) {
+    fail(`Câmera indisponível: ${errorText(err)}`);
+    return cleanup;
+  }
+  if (!root.isConnected) { cleanup(); return; }
+
+  let tilt: number | null = null;
+  stopTilt = watchTilt((deg) => { tilt = deg; });
+
+  const small = new OffscreenCanvas(1, 1);
+  const sctx = small.getContext('2d', { willReadFrequently: true });
+  let a4: Quad | null = null;
+  let lastA4At = -Infinity;
+  const detectSmallA4 = () => {
+    if (!sctx) return;
+    small.height = SMALL_FRAME_H;
+    small.width = Math.max(1, Math.round((video.videoWidth * SMALL_FRAME_H) / video.videoHeight));
+    sctx.drawImage(video, 0, 0, small.width, small.height);
+    const { width, height, data } = sctx.getImageData(0, 0, small.width, small.height);
+    a4 = detectA4({ width, height, data });
+  };
+
+  const timer = new ReadyTimer();
+  let lastKey: GuideIssue | 'ready' | null = null;
+  let lastSayAt = -Infinity;
+  let shooting = false;
+
+  const processShots = async (shots: { blob: Blob; tilt: number | null }[]) => {
+    clearView(session, view);
+    for (const [i, s] of shots.entries()) {
+      issueEl.textContent = `Processando foto ${i + 1} de ${shots.length}…`;
+      await addPhoto(session, settings, { view, file: s.blob, source: 'capture', phoneTiltDeg: s.tilt });
+    }
+    await saveSession(session);
+    if (root.isConnected) navigate(`/new/${session.id}`);
+  };
+
+  const shoot = async () => {
+    say('Parado');
+    issueEl.textContent = 'Parado';
+    countEl.hidden = false;
+    for (const n of [3, 2, 1]) {
+      countEl.textContent = String(n);
+      beep();
+      await sleep(1000);
+      if (!root.isConnected) return;
+    }
+    countEl.hidden = true;
+    const shots: { blob: Blob; tilt: number | null }[] = [];
+    for (let i = 0; i < SHOTS; i++) {
+      if (i > 0) await sleep(SHOT_GAP_MS);
+      if (!cam || !root.isConnected) return;
+      const shotTilt = tilt;
+      shots.push({ blob: await cam.takePhoto(), tilt: shotTilt });
+      beep();
+    }
+    stopDevices();
+    say('Pronto');
+    await processShots(shots);
+  };
+
+  const tick = (now: number) => {
+    if (!root.isConnected) return cleanup();
+    if (shooting) return;
+    try {
+      const landmarks = analyzeVideoFrame(video, now);
+      if (now - lastA4At >= A4_INTERVAL_MS) {
+        lastA4At = now;
+        detectSmallA4();
+      }
+      const s = SMALL_FRAME_H / video.videoHeight;
+      let issues = evaluateFrame({
+        view, a4, frameW: small.width, frameH: SMALL_FRAME_H, tiltDeg: tilt,
+        landmarks: landmarks?.map((l) => ({ ...l, x: l.x * s, y: l.y * s })) ?? null,
+        referenceA4LongPx: settings.referenceA4LongPx, travel: session.kind === 'travel',
+      });
+      if (view === 'back') issues = issues.filter((i) => BACK_CHECKS.has(i));
+      const key: GuideIssue | 'ready' = issues.length > 0 ? issues[0] : 'ready';
+      const text = key === 'ready' ? 'Tudo certo: fique parado' : ISSUE_TEXT[key];
+      issueEl.textContent = text;
+      issueEl.classList.toggle('ready', key === 'ready');
+      if (key !== lastKey && now - lastSayAt >= VOICE_MIN_GAP_MS) {
+        lastKey = key;
+        if (key !== 'ready') {
+          say(text);
+          lastSayAt = now;
+        }
+      }
+      if (timer.update(key === 'ready', now)) {
+        shooting = true;
+        shoot().catch((err) => fail(`Falha na captura: ${errorText(err)}`));
+        return;
+      }
+    } catch (err) {
+      fail(`Falha na análise da câmera: ${errorText(err)}`);
+      return;
+    }
+    raf = requestAnimationFrame(tick);
+  };
+  raf = requestAnimationFrame(tick);
+
+  return cleanup;
+}
