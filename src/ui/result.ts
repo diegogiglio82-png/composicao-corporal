@@ -113,9 +113,15 @@ export async function resultScreen(root: HTMLElement, params: string[]): Promise
     editor.replaceChildren(a4Editor(bitmap, (quad: Quad) => {
       close();
       void run('Remedindo…', async () => {
+        const previous = { a4: photo.a4, a4Manual: photo.a4Manual };
         photo.a4 = quad;
         photo.a4Manual = true;
-        await remeasurePhoto(session, settings, photo.id);
+        try {
+          await remeasurePhoto(session, settings, photo.id);
+        } catch (err) {
+          Object.assign(photo, previous); // falha geral: mantém a A4 anterior, coerente com a medida
+          throw err;
+        }
         await resave();
       });
     }, close));
