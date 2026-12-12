@@ -1,6 +1,61 @@
 import { describe, it, expect } from 'vitest';
 import { detectA4, type RGBAImage } from '../../src/measure/a4';
+import { quadSidesPx } from '../../src/measure/scale';
 import { makeMask } from '../helpers/masks';
+
+const BG = 120;
+const SHEET = 250;
+
+/**
+ * Grey image with an anti-aliased white sheet (short × long px, portrait) centred at (cx, cy)
+ * and rotated by `deg`. Pixel (x, y) covers [x, x+1) × [y, y+1); coverage by 8×8 supersampling.
+ */
+function makeSheetImage(
+  w: number, h: number, sheet: { cx: number; cy: number; short: number; long: number; deg: number },
+): RGBAImage {
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    data[i * 4] = BG; data[i * 4 + 1] = BG; data[i * 4 + 2] = BG; data[i * 4 + 3] = 255;
+  }
+  const t = (sheet.deg * Math.PI) / 180;
+  const cos = Math.cos(t), sin = Math.sin(t);
+  const reach = Math.hypot(sheet.short, sheet.long) / 2 + 2;
+  const N = 8;
+  for (let y = Math.floor(sheet.cy - reach); y <= Math.ceil(sheet.cy + reach); y++) {
+    for (let x = Math.floor(sheet.cx - reach); x <= Math.ceil(sheet.cx + reach); x++) {
+      let inside = 0;
+      for (let j = 0; j < N; j++) {
+        for (let i = 0; i < N; i++) {
+          const dx = x + (i + 0.5) / N - sheet.cx;
+          const dy = y + (j + 0.5) / N - sheet.cy;
+          const u = dx * cos + dy * sin;
+          const v = -dx * sin + dy * cos;
+          if (Math.abs(u) <= sheet.short / 2 && Math.abs(v) <= sheet.long / 2) inside++;
+        }
+      }
+      const c = inside / (N * N);
+      const val = Math.round(BG + (SHEET - BG) * c);
+      const p = (y * w + x) * 4;
+      data[p] = val; data[p + 1] = val; data[p + 2] = val;
+    }
+  }
+  return { width: w, height: h, data };
+}
+
+/** Axis-aligned sheet with exact fractional edges [x0, x1) × [y0, y1) (area coverage). */
+function makeShiftedSheet(w: number, h: number, x0: number, y0: number, x1: number, y1: number): RGBAImage {
+  const data = new Uint8ClampedArray(w * h * 4);
+  const overlap = (a0: number, a1: number, p: number) => Math.max(0, Math.min(a1, p + 1) - Math.max(a0, p));
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const c = overlap(x0, x1, x) * overlap(y0, y1, y);
+      const val = Math.round(BG + (SHEET - BG) * c);
+      const p = (y * w + x) * 4;
+      data[p] = val; data[p + 1] = val; data[p + 2] = val; data[p + 3] = 255;
+    }
+  }
+  return { width: w, height: h, data };
+}
 
 function makeImage(w: number, h: number, rect?: { x: number; y: number; w: number; h: number }): RGBAImage {
   const data = new Uint8ClampedArray(w * h * 4);
@@ -50,5 +105,43 @@ describe('detectA4', () => {
 
   it('returns null when there is nothing white', () => {
     expect(detectA4(makeImage(600, 800))).toBeNull();
+  });
+
+  describe('sub-pixel refinement on the full-resolution image', () => {
+    // ~9 px/cm: 29.7 cm -> 267.3 px, 21.0 cm -> 189 px.
+    const LONG = 267.3;
+    const SHORT = 189;
+
+    it('A4 rotated by 1.5° on 1500×2000: long within 0.3%, short within 0.5%', () => {
+      const img = makeSheetImage(1500, 2000, { cx: 1150.4, cy: 1020.7, short: SHORT, long: LONG, deg: 1.5 });
+      const q = detectA4(img);
+      expect(q).not.toBeNull();
+      const { longPx, shortPx } = quadSidesPx(q!);
+      expect(Math.abs(longPx / LONG - 1)).toBeLessThanOrEqual(0.003);
+      expect(Math.abs(shortPx / SHORT - 1)).toBeLessThanOrEqual(0.005);
+      // Corners follow the rotation (TL is higher than TR for a clockwise turn in screen coords).
+      const [tl, tr] = q!;
+      expect(tr.y - tl.y).toBeCloseTo(SHORT * Math.sin((1.5 * Math.PI) / 180), 0);
+    });
+
+    it('sub-pixel-shifted sheet with anti-aliased edges: both sides within 0.3%', () => {
+      const x0 = 1000.3, y0 = 700.6;
+      const img = makeShiftedSheet(1500, 2000, x0, y0, x0 + SHORT, y0 + LONG);
+      const q = detectA4(img);
+      expect(q).not.toBeNull();
+      const { longPx, shortPx } = quadSidesPx(q!);
+      expect(Math.abs(longPx / LONG - 1)).toBeLessThanOrEqual(0.003);
+      expect(Math.abs(shortPx / SHORT - 1)).toBeLessThanOrEqual(0.003);
+      expect(q![0].x).toBeCloseTo(x0, 0);
+      expect(q![0].y).toBeCloseTo(y0, 0);
+    });
+
+    it('stays fast on 1500×2000 (< 150 ms)', () => {
+      const img = makeSheetImage(1500, 2000, { cx: 1150, cy: 1000, short: SHORT, long: LONG, deg: 1.5 });
+      detectA4(img); // warm-up (JIT)
+      const t0 = performance.now();
+      detectA4(img);
+      expect(performance.now() - t0).toBeLessThan(150);
+    });
   });
 });
