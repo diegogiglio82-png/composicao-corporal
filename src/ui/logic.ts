@@ -57,10 +57,13 @@ export function waistRatioFromY(y: number, shoulderY: number, hipY: number): num
 
 const newestFirst = (a: Session, b: Session) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt);
 
-/** Resultados das (até) 3 sessões mais recentes com resultado, exceto a atual; mais recente primeiro. */
-export function previousResults(sessions: Session[], currentId: string): SessionResult[] {
+/**
+ * Resultados das (até) 3 sessões mais recentes com resultado e data até a da atual, exceto a
+ * própria e as de teste; mais recente primeiro (base da checagem de deriva).
+ */
+export function previousResults(sessions: Session[], current: Session): SessionResult[] {
   return sessions
-    .filter((s) => s.id !== currentId && s.result !== null)
+    .filter((s) => s.id !== current.id && s.kind !== 'test' && s.result !== null && s.date <= current.date)
     .sort(newestFirst)
     .slice(0, PREVIOUS_WINDOW)
     .map((s) => s.result as SessionResult);

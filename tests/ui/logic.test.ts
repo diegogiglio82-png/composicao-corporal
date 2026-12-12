@@ -67,19 +67,24 @@ describe('waistRatioFromY', () => {
 });
 
 describe('previousResults', () => {
-  it('até 3 outras sessões com resultado, mais recente primeiro', () => {
+  it('até 3 sessões anteriores com resultado (exceto teste e datas futuras), mais recente primeiro', () => {
+    const cur = session('cur', '2026-12-10', '2026-12-10T08:00', { result: result(99) });
     const all = [
       session('a', '2026-11-01', '2026-11-01T08:00', { result: result(10) }),
-      session('cur', '2026-12-10', '2026-12-10T08:00', { result: result(99) }),
+      cur,
       session('b', '2026-11-08', '2026-11-08T08:00', { result: result(11) }),
       session('fail', '2026-12-01', '2026-12-01T08:00', { failureReason: 'no_valid_side' }),
       session('c', '2026-11-15', '2026-11-15T08:00', { result: result(12) }),
       session('d', '2026-11-15', '2026-11-15T09:00', { result: result(13) }),
+      session('test', '2026-12-05', '2026-12-05T08:00', { kind: 'test', result: result(50) }),
+      session('future', '2026-12-17', '2026-12-17T08:00', { result: result(60) }),
+      session('travel', '2026-12-10', '2026-12-10T07:00', { kind: 'travel', result: result(14) }),
     ];
-    expect(previousResults(all, 'cur').map((r) => r.bodyFatRaw)).toEqual([13, 12, 11]);
+    expect(previousResults(all, cur).map((r) => r.bodyFatRaw)).toEqual([14, 13, 12]);
   });
   it('lista vazia quando não há outras sessões válidas', () => {
-    expect(previousResults([session('cur', '2026-12-10', 't', { result: result(1) })], 'cur')).toEqual([]);
+    const cur = session('cur', '2026-12-10', 't', { result: result(1) });
+    expect(previousResults([cur], cur)).toEqual([]);
   });
 });
 

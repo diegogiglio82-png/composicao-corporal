@@ -80,6 +80,10 @@ export async function savePhotoBlob(id: string, blob: Blob): Promise<void> {
   await (await db()).put('photos', blob, id);
 }
 
+export async function deletePhotoBlob(id: string): Promise<void> {
+  await (await db()).delete('photos', id);
+}
+
 export async function getPhotoBlob(id: string): Promise<Blob | null> {
   return ((await (await db()).get('photos', id)) as Blob | undefined) ?? null;
 }

@@ -2,12 +2,15 @@ import type { PhotoMeasure } from '../measure/photo';
 import type { SessionResult } from '../measure/session';
 import type { Quad, View } from '../measure/types';
 import { getSession, getSettings, saveSession, saveSettings, type Session, type Settings, type StoredPhoto } from '../store/db';
-import { errorText, fmt, fmtDate, h, KIND_TEXT, messageBox, navigate, VIEW_TEXT, type Cleanup } from './dom';
+import { createRunner, errorText, fmt, fmtDate, h, KIND_TEXT, messageBox, navigate, VIEW_TEXT, type Cleanup } from './dom';
 import { exportBackupFile } from './home';
 import { failureText, FLAG_TEXT, isProcessed, referenceA4FromSession, sessionHasAlerts } from './logic';
 import { drawOverlay } from './overlay';
-import { clearView, finalizeSession, getAnalysis, loadBitmap, remeasureAll, remeasurePhoto } from './process';
+import { clearView, discardPhotos, finalizeSession, getAnalysis, loadBitmap, remeasureAll, remeasurePhoto } from './process';
 import { a4Editor, waistPanel } from './result-tools';
+
+/** Fotos cujo ajuste manual da A4 já foi aberto automaticamente (não reabrir a cada redesenho). */
+const a4Prompted = new Set<string>();
 
 const DRIFT_TEXT = 'Circunferência mais de 4% diferente da média das últimas 3 sessões: confira as fotos.';
 
@@ -35,22 +38,12 @@ export async function resultScreen(root: HTMLElement, params: string[]): Promise
   const main = h('main', { class: 'page stack' });
   const refresh = () => navigate(`/result/${session.id}`);
 
-  /** Executa uma ação que altera a sessão, mostrando progresso e erros. */
-  const run = async (label: string, action: () => Promise<void>) => {
-    progress.hidden = false;
-    progress.textContent = label;
-    msg.clear();
-    try {
-      await action();
-      if (root.isConnected) refresh();
-    } catch (err) {
-      msg.show(errorText(err));
-      progress.hidden = true;
-    }
-  };
+  const run = createRunner(root, progress, msg);
+  /** Recalcula e salva a sessão, depois redesenha a tela. */
   const resave = async () => {
     await finalizeSession(session, settings);
     await saveSession(session);
+    if (root.isConnected) refresh();
   };
 
   const r = session.result;
@@ -73,15 +66,16 @@ export async function resultScreen(root: HTMLElement, params: string[]): Promise
   const photosEl = h('section', { class: 'stack' });
   const actions = h('section', { class: 'stack' },
     r
-      ? h('button', { class: 'primary big', onclick: () => void accept() }, alerts ? 'Aceitar mesmo com alertas' : 'Aceitar')
+      ? h('button', { class: 'primary big', onclick: () => void run('Salvando…', accept) }, alerts ? 'Aceitar mesmo com alertas' : 'Aceitar')
       : null,
     h('div', { class: 'row-buttons' }, (['front', 'side', 'back'] as View[]).map((v) =>
       h('button', {
-        onclick: async () => {
-          clearView(session, v);
+        onclick: () => void run('Salvando…', async () => {
+          const removed = clearView(session, v);
           await saveSession(session);
+          await discardPhotos(removed);
           navigate(`/new/${session.id}`);
-        },
+        }),
       }, `Refazer ${VIEW_TEXT[v].toLowerCase()}`))),
   );
   main.append(waistSlot, photosEl, actions);
@@ -104,9 +98,10 @@ export async function resultScreen(root: HTMLElement, params: string[]): Promise
         h('p', null, 'Sessão aceita. As fotos ficam só neste celular: faça um backup agora.'),
         h('button', {
           class: 'primary',
-          onclick: async () => {
-            try { await exportBackupFile(); navigate('/'); } catch (err) { msg.show(errorText(err)); }
-          },
+          onclick: () => void run('Exportando…', async () => {
+            await exportBackupFile();
+            navigate('/');
+          }),
         }, 'Exportar backup'),
         h('button', { onclick: () => navigate('/') }, 'Agora não'),
       ),
@@ -152,6 +147,7 @@ export async function resultScreen(root: HTMLElement, params: string[]): Promise
               session.photos = session.photos.filter((p) => p.id !== photo.id);
               session.measures = session.measures.filter((m) => m.photoId !== photo.id);
               await resave();
+              await discardPhotos([photo.id]);
             });
           },
         }, 'Excluir foto'),
@@ -168,6 +164,7 @@ export async function resultScreen(root: HTMLElement, params: string[]): Promise
   };
 
   // Fotos carregadas uma a uma (memória do celular).
+  let missingA4: { photo: StoredPhoto; bitmap: ImageBitmap } | null = null;
   try {
     for (const [i, photo] of session.photos.entries()) {
       if (!root.isConnected) break;
@@ -177,6 +174,9 @@ export async function resultScreen(root: HTMLElement, params: string[]): Promise
       const measure = session.measures.find((m) => m.photoId === photo.id) ?? null;
       if (!root.isConnected) break;
       photosEl.append(photoCard(photo, bitmap, measure, analysis?.mask ?? null));
+      if (!missingA4 && measure?.flags.includes('a4_missing') && !a4Prompted.has(photo.id)) {
+        missingA4 = { photo, bitmap };
+      }
 
       const needsWaist = settings.sex === 'M' && !settings.waistRatioConfirmed;
       if (needsWaist && analysis && measure?.valid && measure.view === 'front' && measure.levels && !waistSlot.hasChildNodes()) {
@@ -185,6 +185,11 @@ export async function resultScreen(root: HTMLElement, params: string[]): Promise
       }
     }
     progress.hidden = true;
+    // A foto sem A4 abre o ajuste manual uma vez (o usuário pode cancelar).
+    if (missingA4 && root.isConnected) {
+      a4Prompted.add(missingA4.photo.id);
+      openA4Editor(missingA4.photo, missingA4.bitmap);
+    }
   } catch (err) {
     msg.show(`Falha ao carregar as fotos: ${errorText(err)}`);
     progress.hidden = true;

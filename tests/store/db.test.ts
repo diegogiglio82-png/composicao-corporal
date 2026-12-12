@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   resetDb, getSettings, saveSettings, saveSession, getSession, listSessions, deleteSession,
-  savePhotoBlob, getPhotoBlob, saveReference, listReferences, requestPersistence,
+  savePhotoBlob, getPhotoBlob, deletePhotoBlob, saveReference, listReferences, requestPersistence,
 } from '../../src/store/db';
 import { settings, makeSession, reference, jpegBlob } from './fixtures';
 
@@ -40,6 +40,15 @@ describe('db', () => {
     expect(await getPhotoBlob('p1')).toBeNull();
     expect(await getPhotoBlob('p2')).toBeNull();
     expect(await getPhotoBlob('p3')).not.toBeNull();
+  });
+
+  it('deletePhotoBlob remove só o blob indicado (id inexistente não falha)', async () => {
+    await savePhotoBlob('p1', jpegBlob(1));
+    await savePhotoBlob('p2', jpegBlob(2));
+    await deletePhotoBlob('p1');
+    await deletePhotoBlob('nope');
+    expect(await getPhotoBlob('p1')).toBeNull();
+    expect(await getPhotoBlob('p2')).not.toBeNull();
   });
 
   it('requestPersistence retorna false sem navigator.storage.persist', async () => {

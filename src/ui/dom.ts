@@ -56,6 +56,31 @@ export function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+export type MessageBox = ReturnType<typeof messageBox>;
+
+/**
+ * Executor de ações assíncronas da tela: desativa os controles de `root`, mostra `label` em
+ * `progress`, mostra qualquer erro em `msg` e sempre reativa os controles no fim.
+ */
+export function createRunner(root: HTMLElement, progress: HTMLElement, msg: MessageBox) {
+  return async (label: string, action: () => Promise<void>): Promise<void> => {
+    const controls = [...root.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement>(
+      'button, input, select')].filter((c) => !c.disabled);
+    controls.forEach((c) => { c.disabled = true; });
+    progress.textContent = label;
+    progress.hidden = false;
+    msg.clear();
+    try {
+      await action();
+    } catch (err) {
+      msg.show(errorText(err));
+    } finally {
+      controls.forEach((c) => { c.disabled = false; });
+      progress.hidden = true;
+    }
+  };
+}
+
 /** Parágrafo de mensagem (erro ou aviso) que pode ser atualizado depois. */
 export function messageBox(): { el: HTMLParagraphElement; show(text: string, kind?: 'error' | 'info'): void; clear(): void } {
   const el = h('p', { class: 'msg', hidden: true });

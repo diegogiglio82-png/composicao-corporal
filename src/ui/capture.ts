@@ -5,10 +5,10 @@ import { watchTilt } from '../capture/orientation';
 import { beep, say } from '../capture/voice';
 import { detectA4 } from '../measure/a4';
 import type { Quad, View } from '../measure/types';
-import { getSession, getSettings, saveSession } from '../store/db';
+import { getSession, getSettings } from '../store/db';
 import { analyzeVideoFrame, initVision } from '../vision/vision';
 import { errorText, h, navigate, VIEW_TEXT, type Cleanup } from './dom';
-import { addPhoto, clearView } from './process';
+import { replaceView } from './process';
 
 const A4_INTERVAL_MS = 500;
 const SMALL_FRAME_H = 480;
@@ -103,12 +103,8 @@ export async function captureScreen(root: HTMLElement, params: string[]): Promis
   let shooting = false;
 
   const processShots = async (shots: { blob: Blob; tilt: number | null }[]) => {
-    clearView(session, view);
-    for (const [i, s] of shots.entries()) {
-      issueEl.textContent = `Processando foto ${i + 1} de ${shots.length}…`;
-      await addPhoto(session, settings, { view, file: s.blob, source: 'capture', phoneTiltDeg: s.tilt });
-    }
-    await saveSession(session);
+    await replaceView(session, settings, view, shots.map((s) => ({ file: s.blob, phoneTiltDeg: s.tilt })), 'capture',
+      (i, n) => { issueEl.textContent = `Processando foto ${i + 1} de ${n}…`; });
     if (root.isConnected) navigate(`/new/${session.id}`);
   };
 

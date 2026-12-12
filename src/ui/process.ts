@@ -4,7 +4,7 @@ import { measurePhoto, type PhotoContext, type PhotoMeasure } from '../measure/p
 import { measureSession } from '../measure/session';
 import type { Landmarks, Mask, View } from '../measure/types';
 import {
-  getPhotoBlob, listSessions, savePhotoBlob,
+  deletePhotoBlob, getPhotoBlob, listSessions, savePhotoBlob, saveSession, saveSettings,
   type Session, type Settings, type StoredPhoto,
 } from '../store/db';
 import { normalizePhoto } from '../vision/normalize';
@@ -50,11 +50,11 @@ export async function addPhoto(
   if (input.view !== 'back') await initVision();
   const norm = await normalizePhoto(input.file);
   try {
-    await savePhotoBlob(id, norm.blob);
     const photo: StoredPhoto = {
       id, sessionId: session.id, view: input.view, source: input.source,
       phoneTiltDeg: input.phoneTiltDeg, exif, a4: null, a4Manual: false,
     };
+    await savePhotoBlob(id, norm.blob);
     session.photos.push(photo);
     if (input.view === 'back') return;
     const analysis = analyzeImage(norm.bitmap);
@@ -66,14 +66,49 @@ export async function addPhoto(
   }
 }
 
-/** Remove as fotos (e medidas) de uma vista da sessão; a sessão volta a ser rascunho. */
-export function clearView(session: Session, view: View): void {
-  const ids = new Set(session.photos.filter((p) => p.view === view).map((p) => p.id));
-  session.photos = session.photos.filter((p) => !ids.has(p.id));
-  session.measures = session.measures.filter((m) => !ids.has(m.photoId));
-  ids.forEach((id) => analyses.delete(id));
+/**
+ * Tira as fotos (e medidas) de uma vista da sessão em memória; a sessão volta a ser rascunho.
+ * Devolve os ids removidos: apague os blobs com `discardPhotos` só depois de salvar a sessão.
+ */
+export function clearView(session: Session, view: View): string[] {
+  const ids = session.photos.filter((p) => p.view === view).map((p) => p.id);
+  const gone = new Set(ids);
+  session.photos = session.photos.filter((p) => !gone.has(p.id));
+  session.measures = session.measures.filter((m) => !gone.has(m.photoId));
   session.result = null;
   session.failureReason = null;
+  return ids;
+}
+
+/** Apaga blobs (e análises em cache) de fotos que a sessão salva já não referencia. */
+export async function discardPhotos(ids: string[]): Promise<void> {
+  for (const id of ids) {
+    analyses.delete(id);
+    await deletePhotoBlob(id);
+  }
+}
+
+/**
+ * Substitui as fotos de uma vista: limpa a vista, acrescenta cada arquivo e salva a sessão
+ * mesmo se algum falhar (as fotos já guardadas continuam referenciadas). Os blobs antigos
+ * só são apagados depois que a sessão foi salva.
+ */
+export async function replaceView(
+  session: Session, settings: Settings, view: View,
+  files: { file: Blob; phoneTiltDeg: number | null }[], source: 'capture' | 'import',
+  onProgress?: (i: number, n: number) => void,
+): Promise<void> {
+  const removed = clearView(session, view);
+  try {
+    for (const [i, f] of files.entries()) {
+      onProgress?.(i, files.length);
+      await addPhoto(session, settings, { view, file: f.file, source, phoneTiltDeg: f.phoneTiltDeg });
+    }
+  } finally {
+    await saveSession(session);
+    await saveSettings(settings);
+    await discardPhotos(removed);
+  }
 }
 
 export async function loadBitmap(photoId: string): Promise<ImageBitmap> {
@@ -121,7 +156,7 @@ export async function remeasureAll(
 
 /** Combina as fotos em `result` (ou `failureReason`), usando as 3 sessões válidas mais recentes. */
 export async function finalizeSession(session: Session, settings: Settings): Promise<void> {
-  const previous = previousResults(await listSessions(), session.id);
+  const previous = previousResults(await listSessions(), session);
   try {
     const outcome = measureSession(session.measures, photoContext(settings, session), previous);
     session.result = outcome.ok ? outcome.result : null;
