@@ -127,6 +127,13 @@ function analyzeWith(lm: PoseLandmarker, bitmap: ImageBitmap): { landmarks: Land
 
 let liteStill: Promise<PoseLandmarker> | null = null;
 
+/** Fecha o detector de busca de rotação (recriado se for preciso de novo). */
+export async function closeStillFrame(): Promise<void> {
+  const p = liteStill;
+  liteStill = null;
+  (await p?.catch(() => null))?.close();
+}
+
 /**
  * Pose num quadro isolado (detector leve em modo imagem, sem acompanhar quadros anteriores).
  * Usado para descobrir a rotação da câmera: alternar rotações no modo vídeo confunde o rastreio.

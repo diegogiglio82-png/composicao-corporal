@@ -7,7 +7,7 @@ import { beep, say } from '../capture/voice';
 import { detectA4 } from '../measure/a4';
 import type { Landmarks, Mask, Quad, View } from '../measure/types';
 import { getSession, getSettings } from '../store/db';
-import { analyzeStillFrame, analyzeVideoFrame, initVision } from '../vision/vision';
+import { analyzeStillFrame, analyzeVideoFrame, closeStillFrame, initVision } from '../vision/vision';
 import { errorText, h, navigate, VIEW_TEXT, type Cleanup } from './dom';
 import { replaceView } from './process';
 
@@ -59,6 +59,7 @@ export async function captureScreen(root: HTMLElement, params: string[]): Promis
   let stopTilt: () => void = () => {};
   const stopDevices = () => {
     cancelAnimationFrame(raf);
+    void closeStillFrame();
     cam?.stop();
     cam = null;
     stopTilt();
@@ -89,15 +90,21 @@ export async function captureScreen(root: HTMLElement, params: string[]): Promis
   stopTilt = watchTilt((deg) => { tilt = deg; });
 
   const handle = cam;
-  const lock = new RotationLock(handle.width, handle.height);
-  const viewCtx = view_.getContext('2d', { willReadFrequently: true });
+  let lock = new RotationLock(handle.width, handle.height);
+  let lockLandscape = handle.width > handle.height;
   const probe = new OffscreenCanvas(1, 1);
+  // Cópia só para ler pixels da A4 (a 500 ms): a tela visível fica na GPU, sem leitura.
+  const a4Canvas = new OffscreenCanvas(1, 1);
+  const a4Ctx = a4Canvas.getContext('2d', { willReadFrequently: true });
   let searching = false;
   let a4: Quad | null = null;
   let lastA4At = -Infinity;
   const detectFrameA4 = (landmarks: Landmarks | null) => {
-    if (!viewCtx) return;
-    const { width, height, data } = viewCtx.getImageData(0, 0, view_.width, view_.height);
+    if (!a4Ctx) return;
+    a4Canvas.width = view_.width;
+    a4Canvas.height = view_.height;
+    a4Ctx.drawImage(view_, 0, 0);
+    const { width, height, data } = a4Ctx.getImageData(0, 0, a4Canvas.width, a4Canvas.height);
     a4 = detectA4({ width, height, data }, landmarks ? personBox(landmarks, 1, width, height) : undefined);
   };
 
@@ -140,17 +147,28 @@ export async function captureScreen(root: HTMLElement, params: string[]): Promis
     if (!root.isConnected) return cleanup();
     if (shooting) return;
     try {
+      // O Android pode pausar o vídeo escondido: retoma.
+      if (video.paused) void video.play().catch(() => {});
+      // Se a câmera mudar de deitada para em pé (ou o contrário), procura a rotação de novo.
+      if ((handle.width > handle.height) !== lockLandscape) {
+        lockLandscape = handle.width > handle.height;
+        lock = new RotationLock(handle.width, handle.height);
+      }
       handle.drawFrame(view_, lock.display(), FRAME_H);
       if (!lock.locked) {
         // Procurando a rotação: testa um candidato por vez, em quadros isolados (modo imagem).
         if (!searching) {
           searching = true;
-          const tried = lock.next();
+          const current = lock;
+          const tried = current.next();
           handle.drawFrame(probe, tried, FRAME_H);
           analyzeStillFrame(probe, probe.width, probe.height)
-            .then((found) => lock.report(tried, isUprightPerson(found, probe.width, probe.height)))
-            .catch(() => lock.report(tried, false))
-            .finally(() => { searching = false; });
+            .then((found) => current.report(tried, isUprightPerson(found, probe.width, probe.height)))
+            .catch(() => current.report(tried, false))
+            .finally(() => {
+              searching = false;
+              if (current.locked) void closeStillFrame(); // detector de busca não é mais preciso
+            });
         }
       }
       const landmarks = lock.locked ? analyzeVideoFrame(view_, view_.width, view_.height, now) : null;
@@ -164,7 +182,9 @@ export async function captureScreen(root: HTMLElement, params: string[]): Promis
       });
       if (view === 'back') issues = issues.filter((i) => BACK_CHECKS.has(i));
       const key: GuideIssue | 'ready' = issues.length > 0 ? issues[0] : 'ready';
-      const text = key === 'ready' ? 'Tudo certo: fique parado' : ISSUE_TEXT[key];
+      const text = !lock.locked
+        ? 'Ajustando a câmera: fique de corpo inteiro no quadro'
+        : key === 'ready' ? 'Tudo certo: fique parado' : ISSUE_TEXT[key];
       issueEl.textContent = text;
       issueEl.classList.toggle('ready', key === 'ready');
       if (key !== lastKey && now - lastSayAt >= VOICE_MIN_GAP_MS) {
