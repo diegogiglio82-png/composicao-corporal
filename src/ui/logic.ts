@@ -1,7 +1,7 @@
 import { exifChanged } from '../importer/exif';
 import { median } from '../measure/mask';
 import type { PhotoMeasure } from '../measure/photo';
-import { quadSidesPx } from '../measure/scale';
+import { a4HorizontalPx } from '../measure/scale';
 import { scaleSourceOf, type SessionResult } from '../measure/session';
 import type { Point, QcFlag, Quad } from '../measure/types';
 import type { ExifInfo, Session, Settings } from '../store/db';
@@ -100,7 +100,7 @@ export function referenceA4FromSession(session: Session): number | null {
   const valid = new Set(session.measures.filter((m) => m.view === 'front' && m.valid).map((m) => m.photoId));
   const sides = session.photos
     .filter((p) => p.view === 'front' && p.a4 && valid.has(p.id))
-    .map((p) => quadSidesPx(p.a4 as Quad).longPx);
+    .map((p) => a4HorizontalPx(p.a4 as Quad));
   return sides.length > 0 ? median(sides) : null;
 }
 

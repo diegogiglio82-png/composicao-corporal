@@ -11,6 +11,11 @@ const MIN_AREA = 0.001;
 const MAX_AREA = 0.08;
 /** Colour pass: max RGB distance from a region's running mean colour. */
 const REGION_TOLERANCE = 22;
+/** Colour pass: accepted proportions of the refined sheet (A4 = 1.414; 4:3 = 1.333; 3:2 = 1.5). */
+const REFINED_RATIO_MIN = 1.35;
+const REFINED_RATIO_MAX = 1.47;
+/** Minimum sheet-vs-wall colour distance for a meaningful refinement direction. */
+const MIN_PROFILE_CONTRAST = 8;
 
 /** Refinement: part of each edge sampled (skips the corners), scanlines per edge, minimum step. */
 const EDGE_MARGIN = 0.15;
@@ -67,15 +72,31 @@ export function detectA4(img: RGBAImage, personMask?: Mask): Quad | null {
     }
   }
 
-  const best = largestA4Blob(brightCandidates(R, G, B, person), dw, dh)
-    ?? largestUniformA4Region(R, G, B, person, dw, dh);
-  if (!best) return null;
+  const toBox = (b: Blob): Box => ({ left: b.x0 * sx, right: (b.x1 + 1) * sx, top: b.y0 * sy, bottom: (b.y1 + 1) * sy });
+  const cell = Math.max(sx, sy);
 
-  const box = { left: best.x0 * sx, right: (best.x1 + 1) * sx, top: best.y0 * sy, bottom: (best.y1 + 1) * sy };
-  const refined = refineQuad(img, box, Math.max(sx, sy));
-  if (refined) return refined;
+  const bright = largestA4Blob(brightCandidates(R, G, B, person), dw, dh);
+  if (bright) {
+    const box = toBox(bright);
+    return refineQuad(img, box, cell) ?? boxToQuad(box);
+  }
 
-  return boxToQuad(box);
+  // Colour pass: the coarse region loses its mixed border cells, so its proportions are too
+  // rough to tell an A4 from a 4:3 or 3:2 rectangle. Accept only a successful refinement whose
+  // precise proportions are A4-like (pitch can shorten the vertical side by a few %).
+  const region = largestUniformA4Region(R, G, B, person, dw, dh);
+  if (!region) return null;
+  const refined = refineQuad(img, toBox(region), cell);
+  if (!refined) return null;
+  const r = refinedRatio(refined);
+  return r >= REFINED_RATIO_MIN && r <= REFINED_RATIO_MAX ? refined : null;
+}
+
+function refinedRatio(q: Quad): number {
+  const d = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+  const horizontal = (d(q[0], q[1]) + d(q[3], q[2])) / 2;
+  const vertical = (d(q[0], q[3]) + d(q[1], q[2])) / 2;
+  return Math.max(horizontal, vertical) / Math.min(horizontal, vertical);
 }
 
 const lumOf = (r: number, g: number, b: number) => 0.299 * r + 0.587 * g + 0.114 * b;
@@ -102,7 +123,8 @@ function brightCandidates(R: Float32Array, G: Float32Array, B: Float32Array, per
  * Pass 2: uniform-colour regions. Region growing over 4-neighbours, accepting a pixel when its
  * colour is within REGION_TOLERANCE (RGB distance) of the region's running mean; person pixels
  * are barriers. A cream sheet on a white wall of equal brightness becomes its own region.
- * Returns the largest region that passes the A4 shape filters.
+ * Returns the largest region that passes the A4 shape filters (tighter ratio) and does not
+ * touch the image border (ceiling, floor and wall areas cut by the frame).
  */
 function largestUniformA4Region(
   R: Float32Array, G: Float32Array, B: Float32Array, person: Uint8Array, dw: number, dh: number,
@@ -140,7 +162,8 @@ function largestUniformA4Region(
       if (y < dh - 1) tryAdd(k + dw);
     }
     const blob = { x0: minX, y0: minY, x1: maxX, y1: maxY, area: cnt };
-    if (isA4Blob(blob, n) && (!best || cnt > best.area)) best = blob;
+    const touchesBorder = minX === 0 || minY === 0 || maxX === dw - 1 || maxY === dh - 1;
+    if (!touchesBorder && isA4Blob(blob, n) && (!best || cnt > best.area)) best = blob;
   }
   return best;
 }
@@ -240,7 +263,7 @@ function colourProfile(img: RGBAImage, box: Box): Profile | null {
   if (!sheet || !wall) return null;
   const d = sheet.map((v, i) => v - wall[i]);
   const len = Math.hypot(d[0], d[1], d[2]);
-  if (len < 1e-6) return null;
+  if (len < MIN_PROFILE_CONTRAST) return null;
   const u = d.map((v) => v / len);
   return (x, y) => {
     const p = (y * img.width + x) * 4;

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { quadSidesPx, cmPerPxWall, bodyScale, estimatedHeightCm } from '../../src/measure/scale';
+import { quadSidesPx, cmPerPxWall, cmPerPxWallVertical, a4HorizontalPx, bodyScale, estimatedHeightCm } from '../../src/measure/scale';
 import { DEFAULT_SETUP, type Quad } from '../../src/measure/types';
 import { makeMask } from '../helpers/masks';
 
@@ -20,6 +20,16 @@ describe('scale', () => {
 
   it('cmPerPxWall com a folha deitada usa o lado longo (horizontal)', () => {
     expect(cmPerPxWall(quad(297, 200))).toBeCloseTo(0.1, 6);
+  });
+
+  it('a4HorizontalPx é a média dos lados de cima e de baixo, em qualquer orientação', () => {
+    expect(a4HorizontalPx(quad(210, 280))).toBeCloseTo(210, 6);
+    expect(a4HorizontalPx(quad(297, 200))).toBeCloseTo(297, 6);
+  });
+
+  it('cmPerPxWallVertical usa o lado vertical (afetado pela inclinação)', () => {
+    expect(cmPerPxWallVertical(quad(210, 280))).toBeCloseTo(29.7 / 280, 6);
+    expect(cmPerPxWallVertical(quad(297, 210))).toBeCloseTo(0.1, 6);
   });
 
   it('cmPerPxWall of a 210x297 px quad is 0.1', () => {

@@ -118,7 +118,7 @@ describe('measurePhoto — front', () => {
   });
 
   it('A4 5% smaller than the reference -> a4_size invalid; with travel -> valid', () => {
-    const ref = 99 * 1.05;
+    const ref = 70 * 1.05; // reference = horizontal side of the sheet (70 px here)
     const normal = measurePhoto(photo(), ctx({ referenceA4LongPx: ref }));
     expect(normal.flags).toContain('a4_size');
     expect(normal.valid).toBe(false);
@@ -128,7 +128,7 @@ describe('measurePhoto — front', () => {
   });
 
   it('A4 within 3% of the reference -> no a4_size', () => {
-    const m = measurePhoto(photo(), ctx({ referenceA4LongPx: 99 * 1.02 }));
+    const m = measurePhoto(photo(), ctx({ referenceA4LongPx: 70 * 1.02 }));
     expect(m.flags).toEqual([]);
   });
 

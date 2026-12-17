@@ -131,14 +131,14 @@ describe('testVariations', () => {
 });
 
 describe('referenceA4FromSession', () => {
-  it('mediana do lado maior da A4 nas fotos de frente válidas', () => {
+  it('mediana do lado horizontal da A4 nas fotos de frente válidas', () => {
     const s = session('s', 'd', 't', {
       photos: [
-        photo('f1', 'front', rect(0, 0, 100, 400)),
-        photo('f2', 'front', rect(0, 0, 100, 420)),
-        photo('f3', 'front', rect(0, 0, 100, 410)),
-        photo('f4', 'front', rect(0, 0, 100, 999)), // inválida
-        photo('p1', 'side', rect(0, 0, 100, 500)),
+        photo('f1', 'front', rect(0, 0, 400, 100)),
+        photo('f2', 'front', rect(0, 0, 420, 100)),
+        photo('f3', 'front', rect(0, 0, 410, 100)),
+        photo('f4', 'front', rect(0, 0, 999, 100)), // inválida
+        photo('p1', 'side', rect(0, 0, 500, 100)),
         photo('f5', 'front', null),
       ],
       measures: [

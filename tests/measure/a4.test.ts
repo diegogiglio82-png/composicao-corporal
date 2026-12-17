@@ -230,6 +230,16 @@ describe('detectA4 com folha colorida de mesmo brilho da parede', () => {
     expect(Math.abs(s.longPx / 118.8 - 1)).toBeLessThan(0.005);
   });
 
+  it('busca por cor não aceita um retângulo 4:3 (quadro, TV) como A4', () => {
+    const img = makeColourScene(924, 2000, { cx: 600, cy: 1010, short: 90, long: 120, deg: 0, rgb: [120, 110, 100] }, WALL);
+    expect(detectA4(img)).toBeNull();
+  });
+
+  it('busca por cor ignora regiões que tocam a borda da imagem', () => {
+    const img = makeColourScene(924, 2000, { cx: 42, cy: 1010, short: 84, long: 118.8, deg: 0, rgb: CREAM }, WALL);
+    expect(detectA4(img)).toBeNull();
+  });
+
   it('parede lisa sem folha: null', () => {
     const img = makeColourScene(924, 2000, { cx: -500, cy: -500, short: 1, long: 1, deg: 0, rgb: CREAM }, WALL);
     expect(detectA4(img)).toBeNull();

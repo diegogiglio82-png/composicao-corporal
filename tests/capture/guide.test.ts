@@ -3,9 +3,10 @@ import { evaluateFrame, ISSUE_TEXT, ReadyTimer, type FrameState } from '../../sr
 import { makeFigure } from '../helpers/figure';
 import type { Landmarks, Quad, View } from '../../src/measure/types';
 
-const quad = (long: number): Quad => {
-  const short = long * 0.707;
-  return [{ x: 0, y: 0 }, { x: short, y: 0 }, { x: short, y: long }, { x: 0, y: long }];
+/** Folha em pé com `horizontal` px de largura (o tamanho comparado com a referência). */
+const quad = (horizontal: number): Quad => {
+  const vertical = horizontal / 0.707;
+  return [{ x: 0, y: 0 }, { x: horizontal, y: 0 }, { x: horizontal, y: vertical }, { x: 0, y: vertical }];
 };
 
 function base(view: View = 'front'): FrameState {

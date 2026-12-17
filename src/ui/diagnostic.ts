@@ -2,7 +2,7 @@ import { readExif } from '../importer/exif';
 import { detectA4 } from '../measure/a4';
 import { quadSidesPx } from '../measure/scale';
 import { normalizePhoto } from '../vision/normalize';
-import { analyzeImageRobust, initVision, probePose, toRGBAImage } from '../vision/vision';
+import { analyzeImageRobust, closeProbes, initVision, probePose, toRGBAImage } from '../vision/vision';
 import { errorText, h, type Screen } from './dom';
 
 /**
@@ -15,6 +15,7 @@ export const diagnosticScreen: Screen = (root) => {
   const log = (s: string) => { lines.push(s); report.value = lines.join('\n'); };
   const video = h('video', { class: 'diag-video', playsInline: true, muted: true });
   let stream: MediaStream | null = null;
+  let cameraRun = 0;
   const stopCamera = () => { stream?.getTracks().forEach((t) => t.stop()); stream = null; video.srcObject = null; };
 
   const device = () => {
@@ -27,16 +28,22 @@ export const diagnosticScreen: Screen = (root) => {
 
   const testPhoto = async (file: File) => {
     log(`\n== Foto: ${file.name} (${file.type || 'sem tipo'}, ${Math.round(file.size / 1024)} KB) ==`);
+    let bitmap: ImageBitmap | null = null;
     try {
       const exif = await readExif(file);
       log(`EXIF: ${JSON.stringify(exif)}`);
-      const asIs = await createImageBitmap(file, { imageOrientation: 'none' });
-      const oriented = await createImageBitmap(file, { imageOrientation: 'from-image' });
-      log(`bitmap sem rotação: ${asIs.width}x${asIs.height} | com EXIF: ${oriented.width}x${oriented.height}`);
-      asIs.close(); oriented.close();
+      for (const orientation of ['none', 'from-image'] as const) {
+        const b = await createImageBitmap(file, { imageOrientation: orientation });
+        log(`bitmap (${orientation === 'none' ? 'sem rotação' : 'com EXIF'}): ${b.width}x${b.height}`);
+        b.close();
+      }
       const n = await normalizePhoto(file);
+      bitmap = n.bitmap;
       log(`normalizada: ${n.width}x${n.height}`);
-      for (const d of ['GPU', 'CPU'] as const) log(`pose ${d}: ${JSON.stringify(await probePose(n.bitmap, d))}`);
+      for (const d of ['GPU', 'CPU'] as const) {
+        if (!root.isConnected) return;
+        log(`pose ${d}: ${JSON.stringify(await probePose(n.bitmap, d))}`);
+      }
       await initVision();
       const a = await analyzeImageRobust(n.bitmap);
       log(`pipeline do app: ${a ? 'corpo encontrado' : 'CORPO NÃO ENCONTRADO'}`);
@@ -45,19 +52,24 @@ export const diagnosticScreen: Screen = (root) => {
         const s = quadSidesPx(q);
         log(`A4: lados ${s.longPx.toFixed(1)} x ${s.shortPx.toFixed(1)} px`);
       } else log('A4: não encontrada');
-      n.bitmap.close();
     } catch (err) {
       log(`ERRO: ${errorText(err)}`);
+    } finally {
+      bitmap?.close();
     }
   };
 
   const testCamera = async (constraints: MediaTrackConstraints, label: string) => {
     stopCamera();
+    const run = ++cameraRun;
     log(`\n== Câmera (${label}) ==`);
+    let own: MediaStream | null = null;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: constraints, audio: false });
-      const track = stream.getVideoTracks()[0];
-      video.srcObject = stream;
+      own = await navigator.mediaDevices.getUserMedia({ video: constraints, audio: false });
+      if (run !== cameraRun || !root.isConnected) return;
+      stream = own;
+      const track = own.getVideoTracks()[0];
+      video.srcObject = own;
       const t0 = performance.now();
       const dims = (ev: string) => log(`${Math.round(performance.now() - t0)} ms ${ev}: video ${video.videoWidth}x${video.videoHeight}`);
       video.addEventListener('loadedmetadata', () => dims('loadedmetadata'), { once: true });
@@ -75,7 +87,8 @@ export const diagnosticScreen: Screen = (root) => {
     } catch (err) {
       log(`ERRO: ${errorText(err)}`);
     } finally {
-      stopCamera();
+      own?.getTracks().forEach((t) => t.stop());
+      if (run === cameraRun) stopCamera();
     }
   };
 
@@ -104,5 +117,5 @@ export const diagnosticScreen: Screen = (root) => {
     ),
   );
   device();
-  return stopCamera;
+  return () => { cameraRun++; stopCamera(); void closeProbes(); };
 };

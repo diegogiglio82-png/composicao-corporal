@@ -1,5 +1,5 @@
 import { bodyAxis, LM, moreVisible } from '../measure/levels';
-import { quadSidesPx } from '../measure/scale';
+import { a4HorizontalPx } from '../measure/scale';
 import { NORMALIZED_HEIGHT } from '../vision/normalize';
 import type { Landmarks, Quad, View } from '../measure/types';
 
@@ -21,7 +21,7 @@ export const ISSUE_TEXT: Record<GuideIssue, string> = {
   no_person: 'Entre no quadro',
   not_full_body: 'Afaste-se até o corpo inteiro aparecer',
   phone_tilted: 'Nivele o celular',
-  a4_missing: 'Folha A4 não encontrada',
+  a4_missing: 'Folha A4 não encontrada: deixe-a inteira à vista, a um palmo do corpo',
   too_close: 'Câmera perto demais: confira a marca do tripé',
   too_far: 'Câmera longe demais: confira a marca do tripé',
   shoulders_tilted: 'Endireite os ombros',
@@ -55,9 +55,9 @@ export function evaluateFrame(s: FrameState): GuideIssue[] {
   } else if (s.referenceA4LongPx) {
     const tol = s.travel ? 0.15 : 0.03;
     // The reference lives in normalized-photo pixels; convert the live measurement.
-    const longPx = quadSidesPx(s.a4).longPx * NORMALIZED_HEIGHT / s.frameH;
-    if (longPx > s.referenceA4LongPx * (1 + tol)) issues.push('too_close');
-    else if (longPx < s.referenceA4LongPx * (1 - tol)) issues.push('too_far');
+    const sizePx = a4HorizontalPx(s.a4) * NORMALIZED_HEIGHT / s.frameH;
+    if (sizePx > s.referenceA4LongPx * (1 + tol)) issues.push('too_close');
+    else if (sizePx < s.referenceA4LongPx * (1 - tol)) issues.push('too_far');
   }
 
   const { shoulderY, mouthY, cx } = bodyAxis(lm, s.view === 'side' ? 'side' : 'front');

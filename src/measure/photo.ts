@@ -1,6 +1,6 @@
 import { bodyAxis, findLevels, LM, moreVisible } from './levels';
 import { bandWidths, median, runAt, silhouetteExtent } from './mask';
-import { bodyScale, cmPerPxWall, estimatedHeightCm, quadSidesPx } from './scale';
+import { a4HorizontalPx, bodyScale, cmPerPxWall, cmPerPxWallVertical, estimatedHeightCm, quadSidesPx } from './scale';
 import type { Landmark, Landmarks, Levels, Mask, QcFlag, Quad, Setup, Sex } from './types';
 
 export interface PhotoInput {
@@ -91,10 +91,11 @@ export function measurePhoto(input: PhotoInput, ctx: PhotoContext): PhotoMeasure
     cmPerPx = bodyScale(cmPerPxWall(a4), ctx.setup);
     if (ctx.referenceA4LongPx !== null) {
       const tol = ctx.travel ? A4_SIZE_TOL_TRAVEL : A4_SIZE_TOL;
-      if (Math.abs(sides.longPx / ctx.referenceA4LongPx - 1) > tol) flags.push('a4_size');
+      if (Math.abs(a4HorizontalPx(a4) / ctx.referenceA4LongPx - 1) > tol) flags.push('a4_size');
     }
     // Warning only: a mismatch hints at a wrong distance or a bad mask, but does not void the photo.
-    const estimated = estimatedHeightCm(mask, cmPerPx);
+    // Height is vertical: use the sheet's vertical scale, foreshortened like the body by pitch.
+    const estimated = estimatedHeightCm(mask, bodyScale(cmPerPxWallVertical(a4), ctx.setup));
     scaleInfo.estimatedHeightCm = estimated;
     if (estimated === null || Math.abs(estimated / ctx.heightCm - 1) > HEIGHT_TOL) flags.push('height');
   } else {

@@ -146,18 +146,32 @@ export interface PoseProbe {
   maskCoverage?: number;
 }
 
+const probes = new Map<'GPU' | 'CPU', Promise<PoseLandmarker>>();
+
+/** Fecha os detectores criados por `probePose` (chamar ao sair da tela de diagnóstico). */
+export async function closeProbes(): Promise<void> {
+  const all = [...probes.values()];
+  probes.clear();
+  for (const p of all) (await p.catch(() => null))?.close();
+}
+
 /**
- * Só para a tela de diagnóstico: cria um detector novo com o delegate pedido (sem fallback),
- * roda uma vez na imagem e descreve o resultado. Não fecha o bitmap.
+ * Só para a tela de diagnóstico: roda a imagem num detector com o delegate pedido (sem
+ * fallback; criado uma vez e reaproveitado até `closeProbes`) e descreve o resultado.
+ * Não fecha o bitmap.
  */
 export async function probePose(bitmap: ImageBitmap, delegate: 'GPU' | 'CPU'): Promise<PoseProbe> {
-  let lm: PoseLandmarker | null = null;
   try {
-    const fileset = await FilesetResolver.forVisionTasks(`${MODELS}/wasm`);
-    lm = await PoseLandmarker.createFromOptions(fileset, {
-      baseOptions: { modelAssetPath: `${MODELS}/pose_landmarker_heavy.task`, delegate },
-      runningMode: 'IMAGE', numPoses: 1, outputSegmentationMasks: true,
-    });
+    let pending = probes.get(delegate);
+    if (!pending) {
+      pending = FilesetResolver.forVisionTasks(`${MODELS}/wasm`).then((fs) => PoseLandmarker.createFromOptions(fs, {
+        baseOptions: { modelAssetPath: `${MODELS}/pose_landmarker_heavy.task`, delegate },
+        runningMode: 'IMAGE', numPoses: 1, outputSegmentationMasks: true,
+      }));
+      probes.set(delegate, pending);
+      pending.catch(() => probes.delete(delegate));
+    }
+    const lm = await pending;
     const t0 = performance.now();
     const r = lm.detect(bitmap);
     const ms = Math.round(performance.now() - t0);
@@ -180,8 +194,6 @@ export async function probePose(bitmap: ImageBitmap, delegate: 'GPU' | 'CPU'): P
     };
   } catch (err) {
     return { delegate, ok: false, error: err instanceof Error ? err.message : String(err) };
-  } finally {
-    lm?.close();
   }
 }
 

@@ -4,7 +4,7 @@ import { evaluateFrame, ISSUE_TEXT, ReadyTimer, type GuideIssue } from '../captu
 import { watchTilt } from '../capture/orientation';
 import { beep, say } from '../capture/voice';
 import { detectA4 } from '../measure/a4';
-import type { Quad, View } from '../measure/types';
+import type { Landmarks, Mask, Quad, View } from '../measure/types';
 import { getSession, getSettings } from '../store/db';
 import { analyzeVideoFrame, initVision } from '../vision/vision';
 import { errorText, h, navigate, VIEW_TEXT, type Cleanup } from './dom';
@@ -88,13 +88,14 @@ export async function captureScreen(root: HTMLElement, params: string[]): Promis
   const sctx = small.getContext('2d', { willReadFrequently: true });
   let a4: Quad | null = null;
   let lastA4At = -Infinity;
-  const detectSmallA4 = () => {
+  const detectSmallA4 = (landmarks: Landmarks | null) => {
     if (!sctx) return;
     small.height = SMALL_FRAME_H;
     small.width = Math.max(1, Math.round((video.videoWidth * SMALL_FRAME_H) / video.videoHeight));
     sctx.drawImage(video, 0, 0, small.width, small.height);
     const { width, height, data } = sctx.getImageData(0, 0, small.width, small.height);
-    a4 = detectA4({ width, height, data });
+    const s = SMALL_FRAME_H / video.videoHeight;
+    a4 = detectA4({ width, height, data }, landmarks ? personBox(landmarks, s, width, height) : undefined);
   };
 
   const timer = new ReadyTimer();
@@ -139,7 +140,7 @@ export async function captureScreen(root: HTMLElement, params: string[]): Promis
       const landmarks = analyzeVideoFrame(video, now);
       if (now - lastA4At >= A4_INTERVAL_MS) {
         lastA4At = now;
-        detectSmallA4();
+        detectSmallA4(landmarks);
       }
       const s = SMALL_FRAME_H / video.videoHeight;
       let issues = evaluateFrame({
@@ -173,4 +174,43 @@ export async function captureScreen(root: HTMLElement, params: string[]): Promis
   raf = requestAnimationFrame(tick);
 
   return cleanup;
+}
+
+/** Pares de pontos MediaPipe ligados no "boneco" (braços, pernas, mãos e pés). */
+const LIMBS: [number, number][] = [
+  [11, 13], [13, 15], [15, 19], [12, 14], [14, 16], [16, 20],
+  [23, 25], [25, 27], [27, 31], [24, 26], [26, 28], [28, 32],
+];
+
+/**
+ * Sem silhueta ao vivo: um "boneco" desenhado a partir dos pontos do corpo (membros como faixas
+ * grossas, tronco e cabeça preenchidos) faz o papel de máscara da pessoa, para a busca da A4 não
+ * confundir pele ou roupa com a folha, sem cobrir a parede ao lado da mão.
+ */
+export function personBox(landmarks: Landmarks, scale: number, width: number, height: number): Mask {
+  const p = landmarks.map((l) => ({ x: l.x * scale, y: l.y * scale }));
+  const mid = (a: { x: number; y: number }, b: { x: number; y: number }) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  // De perfil os ombros se sobrepõem: o tronco dá a escala do corpo quando a largura some.
+  const torsoLen = Math.hypot(mid(p[11], p[12]).x - mid(p[23], p[24]).x, mid(p[11], p[12]).y - mid(p[23], p[24]).y);
+  const shoulderW = Math.hypot(p[11].x - p[12].x, p[11].y - p[12].y);
+  const r = Math.max(3, 0.22 * shoulderW, 0.12 * torsoLen);
+  const data = new Uint8Array(width * height);
+  const segment = (a: { x: number; y: number }, b: { x: number; y: number }, rad: number) => {
+    const x0 = Math.max(0, Math.floor(Math.min(a.x, b.x) - rad)), x1 = Math.min(width - 1, Math.ceil(Math.max(a.x, b.x) + rad));
+    const y0 = Math.max(0, Math.floor(Math.min(a.y, b.y) - rad)), y1 = Math.min(height - 1, Math.ceil(Math.max(a.y, b.y) + rad));
+    const dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy || 1;
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / len2));
+        if (Math.hypot(x - (a.x + t * dx), y - (a.y + t * dy)) <= rad) data[y * width + x] = 1;
+      }
+    }
+  };
+  for (const [i, j] of LIMBS) segment(p[i], p[j], r);
+  // Tronco: faixa grossa entre o meio dos ombros e o meio dos quadris.
+  const torsoR = Math.max(r, 0.6 * shoulderW, 0.32 * torsoLen);
+  segment(mid(p[11], p[12]), mid(p[23], p[24]), torsoR);
+  // Cabeça e pescoço: do nariz até o meio dos ombros.
+  segment(p[0], mid(p[11], p[12]), Math.max(r, 0.45 * shoulderW, 0.25 * torsoLen));
+  return { width, height, data };
 }
