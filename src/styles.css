@@ -126,3 +126,4 @@ ul.flags { margin: 0.25rem 0 0.5rem; padding-left: 1.2rem; color: var(--warn); }
 
 .diag-report { width: 100%; font: 12px/1.35 ui-monospace, monospace; margin-top: .75rem; }
 .diag-video { width: 100%; max-height: 40vh; background: #000; margin-top: .75rem; }
+.cam-source { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }

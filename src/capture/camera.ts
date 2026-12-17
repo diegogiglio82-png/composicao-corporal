@@ -1,6 +1,13 @@
+import { rotatedSize, type Rotation } from './rotation';
+
 export interface CameraHandle {
   stop(): void;
-  takePhoto(): Promise<Blob>;
+  /** Foto em resolução cheia, já girada pela rotação dada. */
+  takePhoto(rot: Rotation): Promise<Blob>;
+  /** Desenha o quadro atual girado em `canvas`, com altura `height` (largura proporcional). */
+  drawFrame(canvas: HTMLCanvasElement | OffscreenCanvas, rot: Rotation, height: number): void;
+  readonly width: number;
+  readonly height: number;
 }
 
 function waitForMetadata(video: HTMLVideoElement): Promise<void> {
@@ -11,19 +18,24 @@ function waitForMetadata(video: HTMLVideoElement): Promise<void> {
   });
 }
 
-const PORTRAIT_WAIT_MS = 2000;
+type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
-/** Resolve quando o vídeo ficar em pé (altura > largura) ou após `ms`. */
-function waitForPortrait(video: HTMLVideoElement, ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    const done = () => { clearTimeout(timer); video.removeEventListener('resize', check); resolve(); };
-    const check = () => { if (video.videoHeight > video.videoWidth) done(); };
-    const timer = setTimeout(done, ms);
-    video.addEventListener('resize', check);
-    check();
-  });
+/** Desenha o vídeo girado `rot` graus (horário) ocupando o canvas inteiro. */
+function drawRotated(ctx: Ctx2D, video: HTMLVideoElement, rot: Rotation, outW: number, outH: number): void {
+  ctx.save();
+  ctx.translate(outW / 2, outH / 2);
+  ctx.rotate((rot * Math.PI) / 180);
+  // Depois de girar 90°/270°, a largura do desenho corresponde à altura de saída.
+  const w = rot === 0 ? outW : outH;
+  const h = rot === 0 ? outH : outW;
+  ctx.drawImage(video, -w / 2, -h / 2, w, h);
+  ctx.restore();
 }
 
+/**
+ * Abre a câmera traseira. Alguns celulares entregam o vídeo deitado mesmo com o aparelho em
+ * pé (o Chrome não gira os quadros): quem usa decide a rotação (ver `RotationLock`).
+ */
 export async function startCamera(video: HTMLVideoElement): Promise<CameraHandle> {
   const stream = await navigator.mediaDevices.getUserMedia({
     video: { facingMode: 'environment', width: { ideal: 2160 }, height: { ideal: 3840 } },
@@ -39,15 +51,6 @@ export async function startCamera(video: HTMLVideoElement): Promise<CameraHandle
     video.muted = true;
     await video.play();
     await waitForMetadata(video);
-    // O Chrome no Android pode informar as dimensões antes de aplicar a rotação da tela e
-    // corrigi-las logo depois (evento 'resize'): espera um pouco antes de concluir.
-    if (video.videoWidth > video.videoHeight) await waitForPortrait(video, PORTRAIT_WAIT_MS);
-    if (video.videoWidth > video.videoHeight) {
-      throw new Error(
-        `A câmera entregou a imagem deitada (${video.videoWidth}×${video.videoHeight}). `
-        + 'Segure o celular em pé e tente de novo; se continuar, use Início → Diagnóstico.',
-      );
-    }
   } catch (e) {
     stop();
     throw e;
@@ -55,13 +58,24 @@ export async function startCamera(video: HTMLVideoElement): Promise<CameraHandle
 
   return {
     stop,
-    takePhoto: () => {
+    get width() { return video.videoWidth; },
+    get height() { return video.videoHeight; },
+    drawFrame: (canvas, rot, height) => {
+      const size = rotatedSize(video.videoWidth, video.videoHeight, rot);
+      const width = Math.max(1, Math.round((size.width * height) / size.height));
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
+      const ctx = canvas.getContext('2d') as Ctx2D | null;
+      if (ctx) drawRotated(ctx, video, rot, width, height);
+    },
+    takePhoto: (rot) => {
+      const size = rotatedSize(video.videoWidth, video.videoHeight, rot);
       const canvas = document.createElement('canvas');
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
+      canvas.width = size.width;
+      canvas.height = size.height;
       const ctx = canvas.getContext('2d');
       if (!ctx) return Promise.reject(new Error('Canvas 2D indisponível'));
-      ctx.drawImage(video, 0, 0);
+      drawRotated(ctx, video, rot, size.width, size.height);
       return new Promise((resolve, reject) => {
         canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Falha ao capturar a foto'))), 'image/jpeg', 0.95);
       });

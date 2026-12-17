@@ -125,14 +125,39 @@ function analyzeWith(lm: PoseLandmarker, bitmap: ImageBitmap): { landmarks: Land
   }
 }
 
-export function analyzeVideoFrame(video: HTMLVideoElement, tsMs: number): Landmarks | null {
+let liteStill: Promise<PoseLandmarker> | null = null;
+
+/**
+ * Pose num quadro isolado (detector leve em modo imagem, sem acompanhar quadros anteriores).
+ * Usado para descobrir a rotação da câmera: alternar rotações no modo vídeo confunde o rastreio.
+ */
+export async function analyzeStillFrame(
+  source: HTMLCanvasElement | OffscreenCanvas, width: number, height: number,
+): Promise<Landmarks | null> {
+  if (!liteStill) {
+    liteStill = FilesetResolver.forVisionTasks(`${MODELS}/wasm`).then((fs) => create(fs, 'pose_landmarker_lite.task', 'IMAGE', false))
+      .then((c) => c.lm);
+    liteStill.catch(() => { liteStill = null; });
+  }
+  const lm = await liteStill;
+  const raw = lm.detect(source).landmarks[0];
+  return raw ? toPixels(raw, width, height) : null;
+}
+
+/**
+ * Pose num quadro ao vivo (detector leve, modo vídeo). `source` pode ser o vídeo ou um canvas
+ * com o quadro já girado; `width`/`height` são as dimensões dele (pontos devolvidos em pixels).
+ */
+export function analyzeVideoFrame(
+  source: HTMLVideoElement | HTMLCanvasElement | OffscreenCanvas, width: number, height: number, tsMs: number,
+): Landmarks | null {
   if (!lite) throw new Error('initVision() não foi chamado');
-  if (video.videoWidth === 0) return null;
+  if (width === 0 || height === 0) return null;
   const ts = Math.max(tsMs, lastTs + 1);
   lastTs = ts;
-  const result = lite.detectForVideo(video, ts);
+  const result = lite.detectForVideo(source, ts);
   const raw = result.landmarks[0];
-  return raw ? toPixels(raw, video.videoWidth, video.videoHeight) : null;
+  return raw ? toPixels(raw, width, height) : null;
 }
 
 export interface PoseProbe {

@@ -1,17 +1,19 @@
 import type { CameraHandle } from '../capture/camera';
 import { startCamera } from '../capture/camera';
+import { isUprightPerson, RotationLock } from '../capture/rotation';
 import { evaluateFrame, ISSUE_TEXT, ReadyTimer, type GuideIssue } from '../capture/guide';
 import { watchTilt } from '../capture/orientation';
 import { beep, say } from '../capture/voice';
 import { detectA4 } from '../measure/a4';
 import type { Landmarks, Mask, Quad, View } from '../measure/types';
 import { getSession, getSettings } from '../store/db';
-import { analyzeVideoFrame, initVision } from '../vision/vision';
+import { analyzeStillFrame, analyzeVideoFrame, initVision } from '../vision/vision';
 import { errorText, h, navigate, VIEW_TEXT, type Cleanup } from './dom';
 import { replaceView } from './process';
 
 const A4_INTERVAL_MS = 500;
-const SMALL_FRAME_H = 480;
+/** Altura do quadro girado usado para mostrar, achar a pose e a A4. */
+const FRAME_H = 720;
 const VOICE_MIN_GAP_MS = 3000;
 const SHOTS = 3;
 const SHOT_GAP_MS = 700;
@@ -40,11 +42,13 @@ export async function captureScreen(root: HTMLElement, params: string[]): Promis
   if (!settings) return navigate('/setup');
   if (!session) return navigate('/');
 
-  const video = h('video', { class: 'cam-video', playsInline: true, muted: true, autoplay: true });
+  // O vídeo é só a fonte (pode chegar deitado); a tela mostra o quadro já girado no canvas.
+  const video = h('video', { class: 'cam-source', playsInline: true, muted: true, autoplay: true });
+  const view_ = h('canvas', { class: 'cam-video' });
   const issueEl = h('p', { class: 'cam-issue' }, 'Iniciando câmera…');
   const countEl = h('p', { class: 'cam-count', hidden: true });
   root.append(h('div', { class: 'cam' },
-    video, poseOutline(view),
+    video, view_, poseOutline(view),
     h('p', { class: 'cam-view' }, VIEW_TEXT[view]),
     issueEl, countEl,
     h('button', { class: 'cam-close', onclick: () => navigate(`/new/${sessionId}`) }, 'Cancelar'),
@@ -84,18 +88,17 @@ export async function captureScreen(root: HTMLElement, params: string[]): Promis
   let tilt: number | null = null;
   stopTilt = watchTilt((deg) => { tilt = deg; });
 
-  const small = new OffscreenCanvas(1, 1);
-  const sctx = small.getContext('2d', { willReadFrequently: true });
+  const handle = cam;
+  const lock = new RotationLock(handle.width, handle.height);
+  const viewCtx = view_.getContext('2d', { willReadFrequently: true });
+  const probe = new OffscreenCanvas(1, 1);
+  let searching = false;
   let a4: Quad | null = null;
   let lastA4At = -Infinity;
-  const detectSmallA4 = (landmarks: Landmarks | null) => {
-    if (!sctx) return;
-    small.height = SMALL_FRAME_H;
-    small.width = Math.max(1, Math.round((video.videoWidth * SMALL_FRAME_H) / video.videoHeight));
-    sctx.drawImage(video, 0, 0, small.width, small.height);
-    const { width, height, data } = sctx.getImageData(0, 0, small.width, small.height);
-    const s = SMALL_FRAME_H / video.videoHeight;
-    a4 = detectA4({ width, height, data }, landmarks ? personBox(landmarks, s, width, height) : undefined);
+  const detectFrameA4 = (landmarks: Landmarks | null) => {
+    if (!viewCtx) return;
+    const { width, height, data } = viewCtx.getImageData(0, 0, view_.width, view_.height);
+    a4 = detectA4({ width, height, data }, landmarks ? personBox(landmarks, 1, width, height) : undefined);
   };
 
   const timer = new ReadyTimer();
@@ -125,7 +128,7 @@ export async function captureScreen(root: HTMLElement, params: string[]): Promis
       if (i > 0) await sleep(SHOT_GAP_MS);
       if (!cam || !root.isConnected) return;
       const shotTilt = tilt;
-      shots.push({ blob: await cam.takePhoto(), tilt: shotTilt });
+      shots.push({ blob: await cam.takePhoto(lock.display()), tilt: shotTilt });
       beep();
     }
     stopDevices();
@@ -137,15 +140,26 @@ export async function captureScreen(root: HTMLElement, params: string[]): Promis
     if (!root.isConnected) return cleanup();
     if (shooting) return;
     try {
-      const landmarks = analyzeVideoFrame(video, now);
-      if (now - lastA4At >= A4_INTERVAL_MS) {
-        lastA4At = now;
-        detectSmallA4(landmarks);
+      handle.drawFrame(view_, lock.display(), FRAME_H);
+      if (!lock.locked) {
+        // Procurando a rotação: testa um candidato por vez, em quadros isolados (modo imagem).
+        if (!searching) {
+          searching = true;
+          const tried = lock.next();
+          handle.drawFrame(probe, tried, FRAME_H);
+          analyzeStillFrame(probe, probe.width, probe.height)
+            .then((found) => lock.report(tried, isUprightPerson(found, probe.width, probe.height)))
+            .catch(() => lock.report(tried, false))
+            .finally(() => { searching = false; });
+        }
       }
-      const s = SMALL_FRAME_H / video.videoHeight;
+      const landmarks = lock.locked ? analyzeVideoFrame(view_, view_.width, view_.height, now) : null;
+      if (lock.locked && now - lastA4At >= A4_INTERVAL_MS) {
+        lastA4At = now;
+        detectFrameA4(landmarks);
+      }
       let issues = evaluateFrame({
-        view, a4, frameW: small.width, frameH: SMALL_FRAME_H, tiltDeg: tilt,
-        landmarks: landmarks?.map((l) => ({ ...l, x: l.x * s, y: l.y * s })) ?? null,
+        view, a4, frameW: view_.width, frameH: FRAME_H, tiltDeg: tilt, landmarks,
         referenceA4LongPx: settings.referenceA4LongPx, travel: session.kind === 'travel',
       });
       if (view === 'back') issues = issues.filter((i) => BACK_CHECKS.has(i));
