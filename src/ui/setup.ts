@@ -18,7 +18,7 @@ function numberField(label: string, value: number, step: string, hint?: (v: numb
 const inSheets = (cm: number) => `≈ ${fmt(cm / A4_LONG_CM)} folhas A4 (lado maior)`;
 
 function referenceText(s: Settings | null): string {
-  const a4 = s?.referenceA4LongPx != null ? `${fmt(s.referenceA4LongPx)} px (lado maior, foto normalizada)` : 'ainda não definida';
+  const a4 = s?.referenceA4LongPx != null ? `${fmt(s.referenceA4LongPx)} px (largura da folha na foto normalizada)` : 'ainda não definida';
   const exif = s?.referenceExif
     ? [s.referenceExif.model ?? 'modelo desconhecido',
       s.referenceExif.focalLength !== null ? `${fmt(s.referenceExif.focalLength)} mm` : null,
@@ -76,6 +76,7 @@ export async function setupScreen(root: HTMLElement): Promise<void> {
       waistRatio: current?.waistRatio ?? DEFAULT_WAIST_RATIO,
       waistRatioConfirmed: current?.waistRatioConfirmed ?? false,
       referenceA4LongPx: current?.referenceA4LongPx ?? null,
+      referenceA4Kind: 'horizontal',
       referenceExif: current?.referenceExif ?? null,
     });
     try {

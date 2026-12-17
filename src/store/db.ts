@@ -7,7 +7,10 @@ export interface ExifInfo { model: string | null; focalLength: number | null; wi
 export interface Settings {
   sex: Sex; heightCm: number; birthDate: string; setup: Setup;
   waistRatio: number; waistRatioConfirmed: boolean;
+  /** Tamanho de referência da A4 em px da foto normalizada: o lado HORIZONTAL da folha. */
   referenceA4LongPx: number | null; referenceExif: ExifInfo | null;
+  /** Marca o formato da referência; ausente = formato antigo (lado maior), descartado na leitura. */
+  referenceA4Kind?: 'horizontal';
 }
 export interface StoredPhoto {
   id: string; sessionId: string; view: View; source: 'capture' | 'import';
@@ -47,7 +50,13 @@ export async function resetDb(): Promise<void> {
 }
 
 export async function getSettings(): Promise<Settings | null> {
-  return ((await (await db()).get('settings', SETTINGS_KEY)) as Settings | undefined) ?? null;
+  const s = ((await (await db()).get('settings', SETTINGS_KEY)) as Settings | undefined) ?? null;
+  if (!s || s.referenceA4Kind === 'horizontal') return s;
+  // Referência no formato antigo (lado maior da folha): descarta uma vez; a próxima sessão
+  // normal aceita define a nova, pelo lado horizontal.
+  const migrated: Settings = { ...s, referenceA4LongPx: null, referenceA4Kind: 'horizontal' };
+  await saveSettings(migrated);
+  return migrated;
 }
 
 export async function saveSettings(s: Settings): Promise<void> {

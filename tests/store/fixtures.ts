@@ -4,6 +4,7 @@ import { DEFAULT_SETUP } from '../../src/measure/types';
 export const settings: Settings = {
   sex: 'M', heightCm: 180, birthDate: '1990-05-01', setup: DEFAULT_SETUP,
   waistRatio: 0.8, waistRatioConfirmed: true, referenceA4LongPx: 420,
+  referenceA4Kind: 'horizontal',
   referenceExif: { model: 'SM-S921B', focalLength: 6.3, width: 3000, height: 4000 },
 };
 

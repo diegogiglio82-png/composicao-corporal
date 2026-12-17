@@ -91,7 +91,7 @@ export async function resultScreen(root: HTMLElement, params: string[]): Promise
     await saveSession(session);
     if (settings.referenceA4LongPx === null && session.kind === 'normal') {
       const ref = referenceA4FromSession(session);
-      if (ref !== null) await saveSettings({ ...settings, referenceA4LongPx: ref });
+      if (ref !== null) await saveSettings({ ...settings, referenceA4LongPx: ref, referenceA4Kind: 'horizontal' });
     }
     actions.replaceChildren(
       h('div', { class: 'card highlight' },

@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   resetDb, getSettings, saveSettings, saveSession, getSession, listSessions, deleteSession,
-  savePhotoBlob, getPhotoBlob, deletePhotoBlob, saveReference, listReferences, requestPersistence,
+  savePhotoBlob, getPhotoBlob, deletePhotoBlob, saveReference, listReferences, requestPersistence, type Settings,
 } from '../../src/store/db';
 import { settings, makeSession, reference, jpegBlob } from './fixtures';
 
@@ -53,5 +53,15 @@ describe('db', () => {
 
   it('requestPersistence retorna false sem navigator.storage.persist', async () => {
     expect(await requestPersistence()).toBe(false);
+  });
+  it('referência da A4 salva no formato antigo (lado maior) é descartada uma vez', async () => {
+    const old = { ...settings, referenceA4LongPx: 500 } as Settings;
+    delete (old as { referenceA4Kind?: string }).referenceA4Kind;
+    await saveSettings(old);
+    const s = await getSettings();
+    expect(s?.referenceA4LongPx).toBeNull();
+    expect(s?.referenceA4Kind).toBe('horizontal');
+    await saveSettings({ ...s!, referenceA4LongPx: 350 });
+    expect((await getSettings())?.referenceA4LongPx).toBe(350);
   });
 });
