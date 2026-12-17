@@ -101,6 +101,7 @@ export async function homeScreen(root: HTMLElement): Promise<void> {
       exportBtn,
       h('button', { onclick: () => importInput.click() }, 'Importar backup'),
       importInput,
+      h('button', { onclick: () => navigate('/diagnostico') }, 'Diagnóstico'),
     ),
   );
 }

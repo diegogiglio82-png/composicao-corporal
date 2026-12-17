@@ -13,6 +13,15 @@ describe('scale', () => {
     expect(quadSidesPx(quad(297, 210))).toEqual({ longPx: 297, shortPx: 210 });
   });
 
+  it('cmPerPxWall usa só o lado horizontal: folha em pé achatada na vertical (inclinação)', () => {
+    // 210 px de largura (21 cm) e só 280 px de altura (deveria ser 297): escala horizontal 0.1
+    expect(cmPerPxWall(quad(210, 280))).toBeCloseTo(0.1, 6);
+  });
+
+  it('cmPerPxWall com a folha deitada usa o lado longo (horizontal)', () => {
+    expect(cmPerPxWall(quad(297, 200))).toBeCloseTo(0.1, 6);
+  });
+
   it('cmPerPxWall of a 210x297 px quad is 0.1', () => {
     expect(cmPerPxWall(quad(210, 297))).toBeCloseTo(0.1, 6);
   });

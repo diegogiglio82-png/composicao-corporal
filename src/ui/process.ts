@@ -8,7 +8,7 @@ import {
   type Session, type Settings, type StoredPhoto,
 } from '../store/db';
 import { normalizePhoto } from '../vision/normalize';
-import { analyzeImage, initVision, toRGBAImage } from '../vision/vision';
+import { analyzeImageRobust, initVision, toRGBAImage } from '../vision/vision';
 import { errorText } from './dom';
 import { noPersonMeasure, previousResults, withExifFlag } from './logic';
 
@@ -88,7 +88,7 @@ export async function addPhoto(
     if (input.view === 'back') return;
     let measure: PhotoMeasure;
     try {
-      const analysis = analyzeImage(norm.bitmap);
+      const analysis = await analyzeImageRobust(norm.bitmap);
       analyses.set(id, analysis);
       if (analysis) photo.a4 = detectA4(toRGBAImage(norm.bitmap), analysis.mask);
       measure = measureOne(photo, analysis, settings, session);
@@ -161,7 +161,7 @@ export async function getAnalysis(photoId: string): Promise<Analysis | null> {
   try {
     let a: Analysis | null;
     try {
-      a = analyzeImage(bitmap);
+      a = await analyzeImageRobust(bitmap);
     } catch (err) {
       throw new PhotoAnalysisError(errorText(err), { cause: err });
     }

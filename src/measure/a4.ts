@@ -9,21 +9,25 @@ const RATIO = 1.414;
 const RATIO_TOL = 0.12;
 const MIN_AREA = 0.001;
 const MAX_AREA = 0.08;
+/** Colour pass: max RGB distance from a region's running mean colour. */
+const REGION_TOLERANCE = 22;
 
 /** Refinement: part of each edge sampled (skips the corners), scanlines per edge, minimum step. */
 const EDGE_MARGIN = 0.15;
 const MAX_SCANLINES = 40;
-const MIN_EDGE_STEP = 15; // luminance levels
+const MIN_EDGE_STEP = 6; // levels of the colour profile
 const MIN_EDGE_POINTS = 6;
 const MAX_RESIDUAL_PX = 1;
 
 /**
- * Finds the A4 sheet: the largest bright, low-saturation connected blob outside
- * the person mask whose bounding box is A4-shaped and well filled (coarse search on a
- * 480-px-tall copy), then refines its 4 edges with sub-pixel precision on the
- * full-resolution image. Returns the corners [TL, TR, BR, BL] in original-image pixels,
- * where pixel (x, y) covers [x, x+1) × [y, y+1). If refinement fails, returns the coarse
- * bounding box (inclusive pixel indices).
+ * Finds the A4 sheet outside the person mask, in two passes on a 480-px-tall copy:
+ * 1. bright, low-saturation blobs (a white sheet, e.g. on dark backing);
+ * 2. if none qualifies, regions of uniform colour (a cream or coloured sheet on a light wall,
+ *    with the same brightness as the wall).
+ * A blob qualifies when its bounding box is A4-shaped and well filled; the largest wins.
+ * Its 4 edges are then refined with sub-pixel precision on the full-resolution image, along
+ * the sheet-vs-wall colour direction. Returns [TL, TR, BR, BL] in original-image pixels,
+ * where pixel (x, y) covers [x, x+1) × [y, y+1); if refinement fails, the coarse box.
  */
 export function detectA4(img: RGBAImage, personMask?: Mask): Quad | null {
   const { width, height, data } = img;
@@ -32,10 +36,9 @@ export function detectA4(img: RGBAImage, personMask?: Mask): Quad | null {
   const sx = width / dw;
   const sy = height / dh;
 
-  // Box-average downscale to luminance + chroma.
+  // Box-average downscale.
   const n = dw * dh;
-  const lum = new Float32Array(n);
-  const chroma = new Float32Array(n);
+  const R = new Float32Array(n), G = new Float32Array(n), B = new Float32Array(n);
   for (let j = 0; j < dh; j++) {
     const y0 = Math.floor(j * sy);
     const y1 = Math.max(y0 + 1, Math.floor((j + 1) * sy));
@@ -48,38 +51,118 @@ export function detectA4(img: RGBAImage, personMask?: Mask): Quad | null {
         for (let x = x0; x < x1; x++, p += 4) { r += data[p]; g += data[p + 1]; b += data[p + 2]; }
       }
       const cnt = (y1 - y0) * (x1 - x0);
-      r /= cnt; g /= cnt; b /= cnt;
       const k = j * dw + i;
-      lum[k] = 0.299 * r + 0.587 * g + 0.114 * b;
-      chroma[k] = Math.max(r, g, b) - Math.min(r, g, b);
+      R[k] = r / cnt; G[k] = g / cnt; B[k] = b / cnt;
     }
   }
 
+  const person = new Uint8Array(n);
+  if (personMask) {
+    for (let j = 0; j < dh; j++) {
+      const my = Math.min(personMask.height - 1, Math.floor(((j + 0.5) / dh) * personMask.height));
+      for (let i = 0; i < dw; i++) {
+        const mx = Math.min(personMask.width - 1, Math.floor(((i + 0.5) / dw) * personMask.width));
+        person[j * dw + i] = personMask.data[my * personMask.width + mx];
+      }
+    }
+  }
+
+  const best = largestA4Blob(brightCandidates(R, G, B, person), dw, dh)
+    ?? largestUniformA4Region(R, G, B, person, dw, dh);
+  if (!best) return null;
+
+  const box = { left: best.x0 * sx, right: (best.x1 + 1) * sx, top: best.y0 * sy, bottom: (best.y1 + 1) * sy };
+  const refined = refineQuad(img, box, Math.max(sx, sy));
+  if (refined) return refined;
+
+  return boxToQuad(box);
+}
+
+const lumOf = (r: number, g: number, b: number) => 0.299 * r + 0.587 * g + 0.114 * b;
+
+/** Pass 1: brighter than mean + 1σ of the image luminance and low chroma. */
+function brightCandidates(R: Float32Array, G: Float32Array, B: Float32Array, person: Uint8Array): Uint8Array {
+  const n = R.length;
+  const lum = new Float32Array(n);
   let sum = 0;
-  for (let k = 0; k < n; k++) sum += lum[k];
+  for (let k = 0; k < n; k++) { lum[k] = lumOf(R[k], G[k], B[k]); sum += lum[k]; }
   const mean = sum / n;
   let varSum = 0;
   for (let k = 0; k < n; k++) varSum += (lum[k] - mean) ** 2;
   const threshold = mean + Math.sqrt(varSum / n);
-
   const cand = new Uint8Array(n);
-  for (let j = 0; j < dh; j++) {
-    for (let i = 0; i < dw; i++) {
-      const k = j * dw + i;
-      if (lum[k] <= threshold || chroma[k] >= MAX_CHROMA) continue;
-      if (personMask) {
-        const mx = Math.min(personMask.width - 1, Math.floor(((i + 0.5) / dw) * personMask.width));
-        const my = Math.min(personMask.height - 1, Math.floor(((j + 0.5) / dh) * personMask.height));
-        if (personMask.data[my * personMask.width + mx]) continue;
-      }
-      cand[k] = 1;
-    }
+  for (let k = 0; k < n; k++) {
+    const chroma = Math.max(R[k], G[k], B[k]) - Math.min(R[k], G[k], B[k]);
+    if (lum[k] > threshold && chroma < MAX_CHROMA && !person[k]) cand[k] = 1;
   }
+  return cand;
+}
 
-  // Iterative connected components (4-neighbourhood).
+/**
+ * Pass 2: uniform-colour regions. Region growing over 4-neighbours, accepting a pixel when its
+ * colour is within REGION_TOLERANCE (RGB distance) of the region's running mean; person pixels
+ * are barriers. A cream sheet on a white wall of equal brightness becomes its own region.
+ * Returns the largest region that passes the A4 shape filters.
+ */
+function largestUniformA4Region(
+  R: Float32Array, G: Float32Array, B: Float32Array, person: Uint8Array, dw: number, dh: number,
+): Blob | null {
+  const n = dw * dh;
+  const visited = new Uint8Array(n);
+  const queue = new Int32Array(n);
+  let best: Blob | null = null;
+  for (let start = 0; start < n; start++) {
+    if (visited[start] || person[start]) continue;
+    let head = 0, tail = 0;
+    queue[tail++] = start;
+    visited[start] = 1;
+    let sr = R[start], sg = G[start], sb = B[start], cnt = 1;
+    let minX = dw, maxX = -1, minY = dh, maxY = -1;
+    while (head < tail) {
+      const k = queue[head++];
+      const x = k % dw;
+      const y = (k - x) / dw;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      const mr = sr / cnt, mg = sg / cnt, mb = sb / cnt;
+      const tryAdd = (q: number) => {
+        if (visited[q] || person[q]) return;
+        if (Math.hypot(R[q] - mr, G[q] - mg, B[q] - mb) >= REGION_TOLERANCE) return;
+        visited[q] = 1;
+        queue[tail++] = q;
+        sr += R[q]; sg += G[q]; sb += B[q]; cnt++;
+      };
+      if (x > 0) tryAdd(k - 1);
+      if (x < dw - 1) tryAdd(k + 1);
+      if (y > 0) tryAdd(k - dw);
+      if (y < dh - 1) tryAdd(k + dw);
+    }
+    const blob = { x0: minX, y0: minY, x1: maxX, y1: maxY, area: cnt };
+    if (isA4Blob(blob, n) && (!best || cnt > best.area)) best = blob;
+  }
+  return best;
+}
+
+interface Blob { x0: number; y0: number; x1: number; y1: number; area: number }
+
+/** Bounding box A4-shaped, well filled and of plausible size (fraction of the n cells). */
+function isA4Blob(b: Blob, n: number): boolean {
+  const bw = b.x1 - b.x0 + 1;
+  const bh = b.y1 - b.y0 + 1;
+  const ratio = Math.max(bw, bh) / Math.min(bw, bh);
+  const areaFrac = b.area / n;
+  return b.area / (bw * bh) >= MIN_FILL && Math.abs(ratio - RATIO) <= RATIO_TOL
+    && areaFrac >= MIN_AREA && areaFrac <= MAX_AREA;
+}
+
+/** Largest 4-connected blob of candidate cells that passes the A4 shape filters. */
+function largestA4Blob(cand: Uint8Array, dw: number, dh: number): Blob | null {
+  const n = dw * dh;
   const visited = new Uint8Array(n);
   const stack = new Int32Array(n);
-  let best: { x0: number; y0: number; x1: number; y1: number; area: number } | null = null;
+  let best: Blob | null = null;
   for (let start = 0; start < n; start++) {
     if (!cand[start] || visited[start]) continue;
     let sp = 0;
@@ -101,26 +184,10 @@ export function detectA4(img: RGBAImage, personMask?: Mask): Quad | null {
       if (y > 0 && cand[k - dw] && !visited[k - dw]) { visited[k - dw] = 1; stack[sp++] = k - dw; }
       if (y < dh - 1 && cand[k + dw] && !visited[k + dw]) { visited[k + dw] = 1; stack[sp++] = k + dw; }
     }
-    const bw = maxX - minX + 1;
-    const bh = maxY - minY + 1;
-    const ratio = Math.max(bw, bh) / Math.min(bw, bh);
-    const areaFrac = area / n;
-    if (
-      area / (bw * bh) >= MIN_FILL &&
-      Math.abs(ratio - RATIO) <= RATIO_TOL &&
-      areaFrac >= MIN_AREA && areaFrac <= MAX_AREA &&
-      (!best || area > best.area)
-    ) {
-      best = { x0: minX, y0: minY, x1: maxX, y1: maxY, area };
-    }
+    const blob = { x0: minX, y0: minY, x1: maxX, y1: maxY, area };
+    if (isA4Blob(blob, n) && (!best || area > best.area)) best = blob;
   }
-  if (!best) return null;
-
-  const box = { left: best.x0 * sx, right: (best.x1 + 1) * sx, top: best.y0 * sy, bottom: (best.y1 + 1) * sy };
-  const refined = refineQuad(img, box, Math.max(sx, sy));
-  if (refined) return refined;
-
-  return boxToQuad(box);
+  return best;
 }
 
 /**
@@ -140,9 +207,45 @@ export interface Box { left: number; right: number; top: number; bottom: number 
 /** Line `perp = c0 + c1 * along` (y = f(x) for top/bottom edges, x = f(y) for left/right). */
 interface EdgeLine { c0: number; c1: number }
 
-function luminance(img: RGBAImage, x: number, y: number): number {
-  const p = (y * img.width + x) * 4;
-  return 0.299 * img.data[p] + 0.587 * img.data[p + 1] + 0.114 * img.data[p + 2];
+/** Scalar image used for edge refinement: projection of the colour on the wall→sheet direction. */
+type Profile = (x: number, y: number) => number;
+
+function meanColour(img: RGBAImage, x0: number, y0: number, x1: number, y1: number, skip?: Box): number[] | null {
+  const c = [0, 0, 0];
+  let cnt = 0;
+  const xa = Math.max(0, Math.floor(x0)), xb = Math.min(img.width, Math.ceil(x1));
+  const ya = Math.max(0, Math.floor(y0)), yb = Math.min(img.height, Math.ceil(y1));
+  const step = Math.max(1, Math.floor(Math.min(xb - xa, yb - ya) / 40));
+  for (let y = ya; y < yb; y += step) {
+    for (let x = xa; x < xb; x += step) {
+      if (skip && x >= skip.left && x < skip.right && y >= skip.top && y < skip.bottom) continue;
+      const p = (y * img.width + x) * 4;
+      c[0] += img.data[p]; c[1] += img.data[p + 1]; c[2] += img.data[p + 2];
+      cnt++;
+    }
+  }
+  return cnt ? c.map((v) => v / cnt) : null;
+}
+
+/**
+ * Projection on the unit vector from the wall colour (ring around the box) to the sheet colour
+ * (box interior): the sheet reads high, the wall low, whether they differ in brightness or hue.
+ */
+function colourProfile(img: RGBAImage, box: Box): Profile | null {
+  const bw = box.right - box.left, bh = box.bottom - box.top;
+  const sheet = meanColour(img, box.left + 0.25 * bw, box.top + 0.25 * bh, box.right - 0.25 * bw, box.bottom - 0.25 * bh);
+  const ring = 0.3 * Math.min(bw, bh);
+  const wall = meanColour(img, box.left - ring, box.top - ring, box.right + ring, box.bottom + ring,
+    { left: box.left - 2, right: box.right + 2, top: box.top - 2, bottom: box.bottom + 2 });
+  if (!sheet || !wall) return null;
+  const d = sheet.map((v, i) => v - wall[i]);
+  const len = Math.hypot(d[0], d[1], d[2]);
+  if (len < 1e-6) return null;
+  const u = d.map((v) => v / len);
+  return (x, y) => {
+    const p = (y * img.width + x) * 4;
+    return u[0] * img.data[p] + u[1] * img.data[p + 1] + u[2] * img.data[p + 2];
+  };
 }
 
 /**
@@ -152,13 +255,13 @@ function luminance(img: RGBAImage, x: number, y: number): number {
  * strongest dark→bright step going inwards, then interpolates its peak with a parabola.
  */
 function edgeCrossing(
-  img: RGBAImage, horizontal: boolean, along: number, pos: number, win: number, dir: 1 | -1,
+  img: RGBAImage, profile: Profile, horizontal: boolean, along: number, pos: number, win: number, dir: 1 | -1,
 ): number | null {
   const size = horizontal ? img.height : img.width;
   const lo = Math.max(0, Math.floor(pos - win));
   const hi = Math.min(size - 1, Math.ceil(pos + win));
   if (hi - lo < 3) return null;
-  const lum = (k: number) => (horizontal ? luminance(img, along, k) : luminance(img, k, along));
+  const lum = (k: number) => (horizontal ? profile(along, k) : profile(k, along));
   // g[k - lo]: inward step across the boundary between pixels k and k+1 (located at k + 1).
   const g = new Float32Array(hi - lo);
   let prev = lum(lo);
@@ -202,7 +305,7 @@ function fitEdgeLine(pts: { a: number; p: number }[]): EdgeLine | null {
 
 /** Fits one edge from scanlines spread over its central part. */
 function refineEdge(
-  img: RGBAImage, horizontal: boolean, pos: number, dir: 1 | -1, alongFrom: number, alongTo: number, win: number,
+  img: RGBAImage, profile: Profile, horizontal: boolean, pos: number, dir: 1 | -1, alongFrom: number, alongTo: number, win: number,
 ): EdgeLine | null {
   const len = alongTo - alongFrom;
   const start = Math.ceil(alongFrom + EDGE_MARGIN * len);
@@ -211,7 +314,7 @@ function refineEdge(
   const step = Math.max(1, Math.floor((end - start) / MAX_SCANLINES));
   const pts: { a: number; p: number }[] = [];
   for (let a = Math.max(0, start); a <= Math.min(limit, end); a += step) {
-    const p = edgeCrossing(img, horizontal, a, pos, win, dir);
+    const p = edgeCrossing(img, profile, horizontal, a, pos, win, dir);
     if (p !== null) pts.push({ a: a + 0.5, p }); // scanline runs through the pixel centre
   }
   return fitEdgeLine(pts);
@@ -236,10 +339,12 @@ function refineQuad(img: RGBAImage, box: Box, cell: number): Quad | null {
   // Coarse edges are off by up to ~1 cell; a tilted sheet adds a few % of the edge length.
   const winH = Math.min(bh / 2, 2 * cell + 0.1 * bw + 2);
   const winV = Math.min(bw / 2, 2 * cell + 0.1 * bh + 2);
-  const top = refineEdge(img, true, box.top, 1, box.left, box.right, winH);
-  const bottom = refineEdge(img, true, box.bottom, -1, box.left, box.right, winH);
-  const left = refineEdge(img, false, box.left, 1, box.top, box.bottom, winV);
-  const right = refineEdge(img, false, box.right, -1, box.top, box.bottom, winV);
+  const profile = colourProfile(img, box);
+  if (!profile) return null;
+  const top = refineEdge(img, profile, true, box.top, 1, box.left, box.right, winH);
+  const bottom = refineEdge(img, profile, true, box.bottom, -1, box.left, box.right, winH);
+  const left = refineEdge(img, profile, false, box.left, 1, box.top, box.bottom, winV);
+  const right = refineEdge(img, profile, false, box.right, -1, box.top, box.bottom, winV);
   if (!top || !bottom || !left || !right) return null;
   const tl = intersect(top, left);
   const tr = intersect(top, right);

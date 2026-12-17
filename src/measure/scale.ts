@@ -11,10 +11,17 @@ export function quadSidesPx(q: Quad): { longPx: number; shortPx: number } {
   return { longPx: Math.max(horizontal, vertical), shortPx: Math.min(horizontal, vertical) };
 }
 
-/** cm per pixel on the wall plane, from the A4 sheet. */
+/**
+ * Horizontal cm per pixel on the wall plane, from the sheet's horizontal sides only.
+ * Body widths and depths are horizontal; a phone pitched up or down foreshortens the
+ * vertical sides but not the horizontal ones, so they give the scale that matters.
+ * A sheet in portrait has its 21-cm side horizontal; in landscape, its 29.7-cm side.
+ */
 export function cmPerPxWall(q: Quad): number {
-  const { longPx, shortPx } = quadSidesPx(q);
-  return (A4_LONG_CM / longPx + A4_SHORT_CM / shortPx) / 2;
+  const [tl, tr, br, bl] = q;
+  const horizontal = (dist(tl, tr) + dist(bl, br)) / 2;
+  const vertical = (dist(tl, bl) + dist(tr, br)) / 2;
+  return (horizontal <= vertical ? A4_SHORT_CM : A4_LONG_CM) / horizontal;
 }
 
 /** cm per pixel at the body plane (closer to the camera than the wall). */

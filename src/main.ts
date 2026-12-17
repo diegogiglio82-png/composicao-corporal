@@ -2,6 +2,7 @@ import './styles.css';
 import { setupUpdatePrompt } from './pwa';
 import { getSettings } from './store/db';
 import { captureScreen } from './ui/capture';
+import { diagnosticScreen } from './ui/diagnostic';
 import { errorText, h, navigate, type Cleanup, type Screen } from './ui/dom';
 import { homeScreen } from './ui/home';
 import { referenceScreen } from './ui/reference';
@@ -16,6 +17,7 @@ const ROUTES: [RegExp, Screen][] = [
   [/^\/capture\/([\w-]+)\/(front|side|back)$/, captureScreen],
   [/^\/result\/([\w-]+)$/, resultScreen],
   [/^\/reference$/, referenceScreen],
+  [/^\/diagnostico$/, diagnosticScreen],
 ];
 
 const app = document.getElementById('app') as HTMLElement;
@@ -31,7 +33,7 @@ async function render(): Promise<void> {
   window.scrollTo(0, 0);
 
   const path = location.hash.replace(/^#/, '') || '/';
-  if (path !== '/setup' && !(await getSettings())) return navigate('/setup');
+  if (path !== '/setup' && path !== '/diagnostico' && !(await getSettings())) return navigate('/setup');
   if (!root.isConnected) return;
 
   const match = ROUTES.map(([re, screen]) => ({ m: re.exec(path), screen })).find((r) => r.m);

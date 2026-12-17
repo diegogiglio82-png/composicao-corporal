@@ -11,6 +11,19 @@ function waitForMetadata(video: HTMLVideoElement): Promise<void> {
   });
 }
 
+const PORTRAIT_WAIT_MS = 2000;
+
+/** Resolve quando o vídeo ficar em pé (altura > largura) ou após `ms`. */
+function waitForPortrait(video: HTMLVideoElement, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => { clearTimeout(timer); video.removeEventListener('resize', check); resolve(); };
+    const check = () => { if (video.videoHeight > video.videoWidth) done(); };
+    const timer = setTimeout(done, ms);
+    video.addEventListener('resize', check);
+    check();
+  });
+}
+
 export async function startCamera(video: HTMLVideoElement): Promise<CameraHandle> {
   const stream = await navigator.mediaDevices.getUserMedia({
     video: { facingMode: 'environment', width: { ideal: 2160 }, height: { ideal: 3840 } },
@@ -26,8 +39,14 @@ export async function startCamera(video: HTMLVideoElement): Promise<CameraHandle
     video.muted = true;
     await video.play();
     await waitForMetadata(video);
+    // O Chrome no Android pode informar as dimensões antes de aplicar a rotação da tela e
+    // corrigi-las logo depois (evento 'resize'): espera um pouco antes de concluir.
+    if (video.videoWidth > video.videoHeight) await waitForPortrait(video, PORTRAIT_WAIT_MS);
     if (video.videoWidth > video.videoHeight) {
-      throw new Error('A câmera entregou a imagem deitada. Segure o celular em pé e tente de novo.');
+      throw new Error(
+        `A câmera entregou a imagem deitada (${video.videoWidth}×${video.videoHeight}). `
+        + 'Segure o celular em pé e tente de novo; se continuar, use Início → Diagnóstico.',
+      );
     }
   } catch (e) {
     stop();

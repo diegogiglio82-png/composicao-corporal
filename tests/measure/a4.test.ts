@@ -165,3 +165,73 @@ describe('boxToQuad (fallback grosso)', () => {
     expect(Math.abs(r.shortPx - c.shortPx)).toBeLessThan(0.5);
   });
 });
+
+/** Wall with a soft horizontal shading and a coloured sheet (axis-aligned or rotated), anti-aliased. */
+function makeColourScene(
+  w: number, h: number,
+  sheet: { cx: number; cy: number; short: number; long: number; deg: number; rgb: [number, number, number] },
+  wall: [number, number, number],
+  backing?: { short: number; long: number; rgb: [number, number, number] },
+): RGBAImage {
+  const data = new Uint8ClampedArray(w * h * 4);
+  const t = (sheet.deg * Math.PI) / 180;
+  const cos = Math.cos(t), sin = Math.sin(t);
+  const inside = (x: number, y: number, hw: number, hh: number) => {
+    const dx = x - sheet.cx, dy = y - sheet.cy;
+    const u = dx * cos + dy * sin, v = -dx * sin + dy * cos;
+    return Math.abs(u) <= hw && Math.abs(v) <= hh;
+  };
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const shade = 1 - 0.15 * (x / w); // gentle shading across the wall
+      let acc = [0, 0, 0];
+      for (let sy = 0; sy < 2; sy++) for (let sx = 0; sx < 2; sx++) {
+        const px = x + (sx + 0.5) / 2, py = y + (sy + 0.5) / 2;
+        let c = wall.map((v) => v * shade);
+        if (backing && inside(px, py, backing.short / 2, backing.long / 2)) c = backing.rgb;
+        if (inside(px, py, sheet.short / 2, sheet.long / 2)) c = sheet.rgb;
+        acc = acc.map((a, i) => a + c[i]);
+      }
+      const p = (y * w + x) * 4;
+      data[p] = acc[0] / 4; data[p + 1] = acc[1] / 4; data[p + 2] = acc[2] / 4; data[p + 3] = 255;
+    }
+  }
+  return { width: w, height: h, data };
+}
+
+describe('detectA4 com folha colorida de mesmo brilho da parede', () => {
+  const CREAM: [number, number, number] = [211, 201, 166];
+  const WALL: [number, number, number] = [195, 200, 206];
+
+  it('encontra a folha creme na parede branca e mede os lados com precisão', () => {
+    const img = makeColourScene(924, 2000, { cx: 600, cy: 1010, short: 84, long: 118.8, deg: 0, rgb: CREAM }, WALL);
+    const q = detectA4(img);
+    expect(q).not.toBeNull();
+    const s = quadSidesPx(q!);
+    expect(Math.abs(s.longPx / 118.8 - 1)).toBeLessThan(0.005);
+    expect(Math.abs(s.shortPx / 84 - 1)).toBeLessThan(0.008);
+  });
+
+  it('também com a folha girada 1,5°', () => {
+    const img = makeColourScene(924, 2000, { cx: 600, cy: 1010, short: 84, long: 118.8, deg: 1.5, rgb: CREAM }, WALL);
+    const q = detectA4(img);
+    expect(q).not.toBeNull();
+    const s = quadSidesPx(q!);
+    expect(Math.abs(s.longPx / 118.8 - 1)).toBeLessThan(0.005);
+    expect(Math.abs(s.shortPx / 84 - 1)).toBeLessThan(0.008);
+  });
+
+  it('folha branca sobre papelão escuro maior: devolve a folha, não o papelão', () => {
+    const img = makeColourScene(924, 2000, { cx: 600, cy: 1010, short: 84, long: 118.8, deg: 0, rgb: [245, 245, 245] },
+      [150, 150, 150], { short: 130, long: 170, rgb: [40, 35, 30] });
+    const q = detectA4(img);
+    expect(q).not.toBeNull();
+    const s = quadSidesPx(q!);
+    expect(Math.abs(s.longPx / 118.8 - 1)).toBeLessThan(0.005);
+  });
+
+  it('parede lisa sem folha: null', () => {
+    const img = makeColourScene(924, 2000, { cx: -500, cy: -500, short: 1, long: 1, deg: 0, rgb: CREAM }, WALL);
+    expect(detectA4(img)).toBeNull();
+  });
+});

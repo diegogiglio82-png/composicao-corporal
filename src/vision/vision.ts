@@ -6,6 +6,8 @@ const MASK_THRESHOLD = 0.5;
 const MODELS = `${import.meta.env.BASE_URL}models`;
 
 let heavy: PoseLandmarker | null = null;
+let heavyDelegate: 'GPU' | 'CPU' = 'GPU';
+let heavyCpu: Promise<PoseLandmarker> | null = null;
 let lite: PoseLandmarker | null = null;
 let initPromise: Promise<void> | null = null;
 let lastTs = -1;
@@ -17,7 +19,7 @@ async function create(
   model: string,
   runningMode: 'IMAGE' | 'VIDEO',
   outputSegmentationMasks: boolean,
-): Promise<PoseLandmarker> {
+): Promise<{ lm: PoseLandmarker; delegate: 'GPU' | 'CPU' }> {
   const make = (delegate: 'GPU' | 'CPU') =>
     PoseLandmarker.createFromOptions(fileset, {
       baseOptions: { modelAssetPath: `${MODELS}/${model}`, delegate },
@@ -26,10 +28,10 @@ async function create(
       outputSegmentationMasks,
     });
   try {
-    return await make('GPU');
+    return { lm: await make('GPU'), delegate: 'GPU' };
   } catch (err) {
     console.warn(`PoseLandmarker GPU indisponível (${model}), usando CPU`, err);
-    return await make('CPU');
+    return { lm: await make('CPU'), delegate: 'CPU' };
   }
 }
 
@@ -37,10 +39,12 @@ async function load(): Promise<void> {
   let h: PoseLandmarker | null = null;
   try {
     const fileset = await FilesetResolver.forVisionTasks(`${MODELS}/wasm`);
-    h = await create(fileset, 'pose_landmarker_heavy.task', 'IMAGE', true);
+    const created = await create(fileset, 'pose_landmarker_heavy.task', 'IMAGE', true);
+    h = created.lm;
     const l = await create(fileset, 'pose_landmarker_lite.task', 'VIDEO', false);
     heavy = h;
-    lite = l;
+    heavyDelegate = created.delegate;
+    lite = l.lm;
   } catch (err) {
     h?.close();
     throw err;
@@ -81,7 +85,28 @@ function resampleMask(m: Mask, width: number, height: number): Mask {
 /** Detecta pose e máscara (mesmas dimensões do bitmap). Não fecha o bitmap: o chamador é dono dele. */
 export function analyzeImage(bitmap: ImageBitmap): { landmarks: Landmarks; mask: Mask } | null {
   if (!heavy) throw new Error('initVision() não foi chamado');
-  const result = heavy.detect(bitmap);
+  return analyzeWith(heavy, bitmap);
+}
+
+/**
+ * Como `analyzeImage`, mas se o detector na GPU não achar ninguém, tenta de novo na CPU
+ * (criada só na primeira vez): em alguns celulares a GPU devolve resultado vazio.
+ */
+export async function analyzeImageRobust(bitmap: ImageBitmap): Promise<{ landmarks: Landmarks; mask: Mask } | null> {
+  const first = analyzeImage(bitmap);
+  if (first || heavyDelegate === 'CPU') return first;
+  if (!heavyCpu) {
+    heavyCpu = FilesetResolver.forVisionTasks(`${MODELS}/wasm`).then((fs) => PoseLandmarker.createFromOptions(fs, {
+      baseOptions: { modelAssetPath: `${MODELS}/pose_landmarker_heavy.task`, delegate: 'CPU' },
+      runningMode: 'IMAGE', numPoses: 1, outputSegmentationMasks: true,
+    }));
+    heavyCpu.catch(() => { heavyCpu = null; });
+  }
+  return analyzeWith(await heavyCpu, bitmap);
+}
+
+function analyzeWith(lm: PoseLandmarker, bitmap: ImageBitmap): { landmarks: Landmarks; mask: Mask } | null {
+  const result = lm.detect(bitmap);
   try {
     const raw = result.landmarks[0];
     const segmentation = result.segmentationMasks?.[0];
@@ -108,6 +133,56 @@ export function analyzeVideoFrame(video: HTMLVideoElement, tsMs: number): Landma
   const result = lite.detectForVideo(video, ts);
   const raw = result.landmarks[0];
   return raw ? toPixels(raw, video.videoWidth, video.videoHeight) : null;
+}
+
+export interface PoseProbe {
+  delegate: 'GPU' | 'CPU';
+  ok: boolean;
+  error?: string;
+  ms?: number;
+  landmarks?: number;
+  visibility?: number[];
+  maskSize?: string;
+  maskCoverage?: number;
+}
+
+/**
+ * Só para a tela de diagnóstico: cria um detector novo com o delegate pedido (sem fallback),
+ * roda uma vez na imagem e descreve o resultado. Não fecha o bitmap.
+ */
+export async function probePose(bitmap: ImageBitmap, delegate: 'GPU' | 'CPU'): Promise<PoseProbe> {
+  let lm: PoseLandmarker | null = null;
+  try {
+    const fileset = await FilesetResolver.forVisionTasks(`${MODELS}/wasm`);
+    lm = await PoseLandmarker.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: `${MODELS}/pose_landmarker_heavy.task`, delegate },
+      runningMode: 'IMAGE', numPoses: 1, outputSegmentationMasks: true,
+    });
+    const t0 = performance.now();
+    const r = lm.detect(bitmap);
+    const ms = Math.round(performance.now() - t0);
+    const raw = r.landmarks[0];
+    const seg = r.segmentationMasks?.[0];
+    let maskCoverage: number | undefined;
+    let maskSize: string | undefined;
+    if (seg) {
+      const f = seg.getAsFloat32Array();
+      let n = 0;
+      for (let i = 0; i < f.length; i++) if (f[i] > MASK_THRESHOLD) n++;
+      maskCoverage = +(n / f.length).toFixed(3);
+      maskSize = `${seg.width}x${seg.height}`;
+    }
+    r.segmentationMasks?.forEach((m) => m.close());
+    return {
+      delegate, ok: true, ms, landmarks: raw?.length ?? 0,
+      visibility: raw ? [0, 11, 12, 23, 24, 27, 28].map((k) => +(raw[k].visibility ?? 0).toFixed(2)) : undefined,
+      maskSize, maskCoverage,
+    };
+  } catch (err) {
+    return { delegate, ok: false, error: err instanceof Error ? err.message : String(err) };
+  } finally {
+    lm?.close();
+  }
 }
 
 /** Aloca um buffer RGBA completo da imagem: chamar uma vez por foto. Não fecha o bitmap. */

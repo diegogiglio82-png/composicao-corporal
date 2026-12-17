@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const vision = vi.hoisted(() => ({
   initVision: vi.fn(async () => {}),
-  analyzeImage: vi.fn((): unknown => null),
+  analyzeImageRobust: vi.fn(async (): Promise<unknown> => null),
   toRGBAImage: vi.fn(),
 }));
 const store = vi.hoisted(() => ({
@@ -41,7 +41,7 @@ function session(): Session {
 beforeEach(() => {
   vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ close() {} })));
   vision.initVision.mockReset().mockResolvedValue(undefined);
-  vision.analyzeImage.mockReset().mockReturnValue(null);
+  vision.analyzeImageRobust.mockReset().mockResolvedValue(null);
   store.getPhotoBlob.mockReset().mockResolvedValue(new Blob([new Uint8Array([1])]));
 });
 
@@ -61,7 +61,7 @@ describe('remeasureAll', () => {
   });
 
   it('erro ao analisar uma foto vira medida inválida com motivo', async () => {
-    vision.analyzeImage.mockImplementation(() => { throw new Error('pose quebrou'); });
+    vision.analyzeImageRobust.mockRejectedValue(new Error("pose quebrou"));
     const s = session();
     await remeasureAll(s, settings);
     expect(s.measures).toHaveLength(1);
